@@ -3670,21 +3670,28 @@ function showEmpty() {
     : `<h2>The tree hasn't been planted yet.</h2><p>${OWNER_NAME} is just getting started. You can add yourself now, or check back soon.</p><button class="primary" id="eStart">Add yourself</button>`;
   $('#eStart').onclick = () => { el.hidden = true; openAdd(null, { self: true }); };
 }
+/* Where the tree opens (Jonny, 2026-11-29, v1.36): on the viewer, once they've said who they are, every time. A link's
+   ?from= (whoever sent it) only centers a newcomer. Before this the sender won, so Chris, opening the link Jonny sent,
+   always landed on Jonny; and a device showing its saved tree first didn't know who it was yet and centered on Jonny,
+   then kept him. autoFocus is the center picked here: while it hasn't been moved by hand, a later load can pick again. */
+let autoFocus = null;
 function pickFocus() {
   const has = id => id && G.people.has(id);
   const from = QS.get('from');
-  if (has(STATE.focus)) return STATE.focus;
-  if (has(from)) return from;
-  if (has(STATE.viewer)) return STATE.viewer;
-  if (TREE && has(TREE.meta && TREE.meta.owner_person_id)) return TREE.meta.owner_person_id;
+  if (has(STATE.focus) && STATE.focus !== autoFocus) return STATE.focus;
   const first = [...G.people.values()].find(p => !p.placeholder);
-  return first ? first.id : null;
+  autoFocus = has(STATE.viewer) ? STATE.viewer : has(from) ? from
+    : TREE && has(TREE.meta && TREE.meta.owner_person_id) ? TREE.meta.owner_person_id : first ? first.id : null;
+  return autoFocus;
 }
 function applyTree(tree) {
   TREE = tree;
   G = buildGraph(treeToGraphData(tree));
   const own = tree.own || {};
-  STATE.viewer = (own.person_id && G.people.has(own.person_id)) ? own.person_id : (STATE.viewer && G.people.has(STATE.viewer) ? STATE.viewer : null);
+  // The saved tree carries no "own" part, so the device remembers who it is to open on them before the server answers.
+  if (tree.own) { if (tree.own.person_id) store.set('roots_viewer', tree.own.person_id); else store.del('roots_viewer'); }
+  const known = tree.own ? tree.own.person_id : store.get('roots_viewer');
+  STATE.viewer = (known && G.people.has(known)) ? known : (STATE.viewer && G.people.has(STATE.viewer) ? STATE.viewer : null);
   STATE.owner = tree.meta && tree.meta.owner_person_id;
   STATE.focus = pickFocus();
   $('#paused').hidden = !(tree.meta && tree.meta.paused) || !!ADMIN_KEY;
@@ -3783,7 +3790,7 @@ window.ROOTS_BUSY = () => panel.classList.contains('on') || !!formDirty || savin
  * is never cached; when it's newer, refresh this page's files once and reload. Never mid-form: a busy page waits
  * for its next check. One reload per version, so a slow CDN can't cause a loop. ---- */
 (function () {
-  const BUILD = '953f307524';
+  const BUILD = '5b8f2498ad';
   let last = 0;
   async function check() {
     if (Date.now() - last < 60000) return;
