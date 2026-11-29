@@ -10,7 +10,7 @@ const shortName = q => (q.nicknames || '').split(',')[0].trim() || q.first || ''
 function refName(q) {
   const s = shortName(q), k = s.toLowerCase();
   if (!k || ![...G.people.values()].some(o => o.id !== q.id && !o.placeholder && shortName(o).toLowerCase() === k)) return s;
-  return [s, q.middle ? q.middle.trim()[0] + '.' : '', q.last].filter(Boolean).join(' ');
+  return [s, q.middle ? q.middle.trim()[0] + '.' : '', q.last, q.suffix].filter(Boolean).join(' ');
 }
 const andList = a => a.length <= 2 ? a.join(' and ') : a.slice(0, -1).join(', ') + ' and ' + a[a.length - 1];
 function whoLine(p) {
@@ -25,7 +25,7 @@ function whoLine(p) {
 // Typing "Jonny", "Debby" or a maiden name finds the person, not only first and last names.
 function nameMatches(p, q) {
   if (!q) return true;
-  return [cardName(p), displayName(p), p.middle, p.nicknames, p.birth, p.birthSurname, ...(p.married || [])].some(x => (x || '').toLowerCase().includes(q));
+  return [cardName(p), displayName(p), p.middle, p.nicknames, p.suffix, p.birth, p.birthSurname, ...(p.married || [])].some(x => (x || '').toLowerCase().includes(q));
 }
 const listName = p => `<span class="who">${esc(cardName(p))}<em>${esc(whoLine(p))}</em></span>`;
 function openPanel(html) { panel.innerHTML = html; panel.classList.add('on'); if (innerWidth <= 700) scrim.classList.add('on'); }
@@ -81,7 +81,7 @@ function missingParentPairs(id) {
 }
 /* What this relative sent about a person that Jonny hasn't confirmed yet, each with Take back.
    (Their own unconfirmed people carry Edit and Take back on their card instead.) */
-const FIELD_WORDS = { first_name: 'first name', middle_name: 'middle name', nicknames: 'nickname', birth_surname: 'last name',
+const FIELD_WORDS = { first_name: 'first name', middle_name: 'middle name', nicknames: 'nickname', suffix: 'suffix', birth_surname: 'last name',
   married_names: 'last names', living: 'living or not', birth_date: 'birth date', death_date: 'death date', birth_place: 'birthplace',
   death_place: 'place of death', notes: 'story', sex: 'sex', is_placeholder: 'name' };
 const whoIs = q => q.placeholder ? 'an unknown person' : displayName(q);
@@ -128,7 +128,7 @@ function openPerson(id) {
   STATE.selected = id; refreshCards();
   const p = P(id), living = isLiving(p), rel = relation(id), twice = connectedTwice(id);
   const name = p.placeholder ? 'Unknown' : displayName(p);
-  const full = p.placeholder ? name : [p.first, p.nicknames && !sameName(p.nicknames, p.first) ? `"${p.nicknames}"` : '', p.middle, p.last].filter(Boolean).join(' ');
+  const full = p.placeholder ? name : [p.first, p.nicknames && !sameName(p.nicknames, p.first) ? `"${p.nicknames}"` : '', p.middle, p.last, p.suffix].filter(Boolean).join(' ');
   let body = '';
   if (p.placeholder) {
     body += `<p class="story">Nobody has named this person yet. If you know who ${rel ? 'this ' + rel.toLowerCase() : 'they'} ${living ? 'is' : 'was'}, fill in what you know. Even a first name helps.</p>`;
@@ -288,6 +288,13 @@ function addNameRow(v = '', focus = true) {
   row.querySelector('.rm').onclick = () => { row.remove(); formDirty = true; };
   if (focus) row.querySelector('input').focus();
 }
+/* Suffix (Jonny, 2026-11-29): a dropdown, so Jr. is always written the same way. A value set some other way (by Jonny
+   on the approvals page, say) stays in the list so opening Edit never drops it. */
+const SUFFIXES = ['Jr.', 'Sr.', 'II', 'III', 'IV', 'V'];
+function suffixOptions(cur) {
+  const v = normSuffix(cur), list = v && !SUFFIXES.includes(v) ? [...SUFFIXES, v] : SUFFIXES;
+  return `<option value="">None</option>` + list.map(x => `<option${x === v ? ' selected' : ''}>${esc(x)}</option>`).join('');
+}
 function fieldsHTML(p, livingV, opts = {}) {
   const nm = namesFromPerson(p);
   const showMore = !!(nm.birthName || nm.otherNames.length);
@@ -300,8 +307,9 @@ function fieldsHTML(p, livingV, opts = {}) {
     <div id="fNameBlock"${unk ? ' hidden' : ''}>
     <div class="row2"><div class="field"><label for="fFirst">First name</label><input id="fFirst" value="${esc(p.first || '')}" autocomplete="off"><div class="dups" id="dups"></div></div>
       <div class="field"><label for="fMiddle">Middle name</label><input id="fMiddle" value="${esc(p.middle || '')}" autocomplete="off"></div></div>
-    <div class="row2"><div class="field"><label for="fLast">Last name now</label><input id="fLast" value="${esc(nm.last)}" autocomplete="off" placeholder="${self ? '' : 'Or their last one'}"></div>
-      <div class="field"><label for="fNick">Nickname</label><input id="fNick" value="${esc(p.nicknames || '')}" autocomplete="off" placeholder="Bobby, Dee"></div></div>
+    <div class="row2 sfx"><div class="field"><label for="fLast">Last name now</label><input id="fLast" value="${esc(nm.last)}" autocomplete="off" placeholder="${self ? '' : 'Or their last one'}"></div>
+      <div class="field"><label for="fSuffix">Suffix</label><select id="fSuffix">${suffixOptions(p.suffix)}</select></div></div>
+    <div class="field"><label for="fNick">Nickname</label><input id="fNick" value="${esc(p.nicknames || '')}" autocomplete="off" placeholder="Bobby, Dee"></div>
     <p class="hint warn" id="fNickWarn" hidden>Nickname is what everyone calls them, and it shows on their card. The tree works out Mom, Grandma or Uncle by itself, so leave that part out.</p>
     <button type="button" class="morelink" id="fNamesBtn"${showMore ? ' hidden' : ''}>+ Maiden name or earlier last names</button>
     <div class="namesmore" id="fNamesMore"${showMore ? '' : ' hidden'}>
@@ -330,7 +338,7 @@ function fieldsHTML(p, livingV, opts = {}) {
     <p class="hint" id="fNameHint">${self ? `Only your first name is needed. Everyone sees your names, gender and birth year; your birthday, birthplace and notes show only to family ${OWNER_NAME} has confirmed.`
       : `Only a name is needed, and "I don't know their name" works too. For living people, everyone sees names, gender and birth year; birthdays, birthplaces and stories show only to family ${OWNER_NAME} has confirmed.`}</p>`;
 }
-const isNoName = q => !q.placeholder && sameName(q.first, 'Unknown') && !q.middle && !q.last && !q.nicknames;
+const isNoName = q => !q.placeholder && sameName(q.first, 'Unknown') && !q.middle && !q.last && !q.nicknames && !q.suffix;
 // "Mom", "great Grandma", "Uncle Rob": what the person typing calls them, not a nickname. A gentle note, never a block.
 const KIN_WORD = /^(my |our )?((great|gr8)[- ]?)*(grand)?(ma|mom|mommy|mother|mama|pa|dad|daddy|father|papa|nana|nanna|granny|gramma|grammy|grandma|grandpa|grampa|gramps|grandmother|grandfather)$|^(aunt|auntie|aunty|uncle|cousin|sister|brother|sis|bro|step[- ]?\w+)\b/i;
 function wireSeg(id, onChange) {
@@ -352,14 +360,14 @@ function watchForm(kind, anchor, extra = {}) {
   form.addEventListener('click', e => {
     if (!e.target.closest('.seg button, #fNoName')) return;
     const f = readForm();
-    if (kind === 'add' && ![f.first, f.middle, f.last, f.nick, f.birthName, f.otherNames.length, f.born, f.died, f.bornPlace, f.notes, f.source].some(Boolean)) return;
+    if (kind === 'add' && ![f.first, f.middle, f.last, f.suffix, f.nick, f.birthName, f.otherNames.length, f.born, f.died, f.bornPlace, f.notes, f.source].some(Boolean)) return;
     keep();
   });
 }
 function clearDraft() { store.del('roots_draft'); }
 function fillForm(f) {
   const set = (id, v) => { const el = $('#' + id); if (el && v) el.value = v; };
-  set('fFirst', f.first); set('fMiddle', f.middle); set('fSex', f.sex); set('fLast', f.last); set('fNick', f.nick); set('fBirthName', f.birthName);
+  set('fFirst', f.first); set('fMiddle', f.middle); set('fSex', f.sex); set('fLast', f.last); set('fSuffix', normSuffix(f.suffix)); set('fNick', f.nick); set('fBirthName', f.birthName);
   const others = Array.isArray(f.otherNames) ? f.otherNames : (f.otherNames ? String(f.otherNames).split(',') : []);
   if ($('#fOtherList')) { $('#fOtherList').innerHTML = ''; others.forEach(v => addNameRow(v.trim(), false)); }
   if (f.birthName || others.length) showNames(); set('fBorn', f.born); set('fDied', f.died); set('fPlace', f.bornPlace); set('fNotes', f.notes); set('fSource', f.source);
@@ -374,8 +382,8 @@ function syncNoName() {
 function readForm() {
   const v = id => (($('#' + id) || {}).value || '').trim();
   const noName = !!($('#fNoName') && $('#fNoName').checked);
-  if (noName) return { noName, sex: v('fSex'), first: '', middle: '', last: '', nick: '', birthName: '', otherNames: [], born: v('fBorn'), died: v('fDied'), bornPlace: v('fPlace'), notes: v('fNotes'), source: v('fSource'), who: v('fWho'), living: segVal('fLiving') || 'unknown' };
-  return { sex: v('fSex'), first: v('fFirst'), middle: v('fMiddle'), last: v('fLast'), nick: v('fNick'), birthName: v('fBirthName'), otherNames: [...document.querySelectorAll('.fOtherName')].map(x => x.value.trim()).filter(Boolean), born: v('fBorn'), died: v('fDied'), bornPlace: v('fPlace'), notes: v('fNotes'), source: v('fSource'), who: v('fWho'), living: segVal('fLiving') || 'unknown' };
+  if (noName) return { noName, sex: v('fSex'), first: '', middle: '', last: '', suffix: '', nick: '', birthName: '', otherNames: [], born: v('fBorn'), died: v('fDied'), bornPlace: v('fPlace'), notes: v('fNotes'), source: v('fSource'), who: v('fWho'), living: segVal('fLiving') || 'unknown' };
+  return { sex: v('fSex'), first: v('fFirst'), middle: v('fMiddle'), last: v('fLast'), suffix: v('fSuffix'), nick: v('fNick'), birthName: v('fBirthName'), otherNames: [...document.querySelectorAll('.fOtherName')].map(x => x.value.trim()).filter(Boolean), born: v('fBorn'), died: v('fDied'), bornPlace: v('fPlace'), notes: v('fNotes'), source: v('fSource'), who: v('fWho'), living: segVal('fLiving') || 'unknown' };
 }
 function showNames() { const m = $('#fNamesMore'), b = $('#fNamesBtn'); if (m) m.hidden = false; if (b) b.hidden = true; }
 /* Wires the parts every person form shares: the living buttons, a death date flipping them to Passed away, the names reveal. */
@@ -403,6 +411,7 @@ function personData(f) {
   const d = { first_name: f.first || (f.last ? '' : 'Unknown'), living: f.living };
   if (f.middle) d.middle_name = f.middle;
   if (f.nick) d.nicknames = f.nick;
+  d.suffix = normSuffix(f.suffix);   // always sent, so clearing it on Edit clears it
   d.sex = f.sex || '';
   const n = namesToData(f.last, f.birthName, f.otherNames);
   if (n.birth_surname) d.birth_surname = n.birth_surname;
@@ -430,7 +439,7 @@ function batchThanks() {
 let lastReview = [];
 function reviewFacts(e) {
   const f = e.f || {}, rows = [];
-  const name = [f.first, f.middle, f.last].filter(Boolean).join(' ') + (f.nick ? ` "${f.nick}"` : '');
+  const name = [f.first, f.middle, f.last, f.suffix].filter(Boolean).join(' ') + (f.nick ? ` "${f.nick}"` : '');
   if (f.birthName && !sameName(f.birthName, f.last)) rows.push(['Last name at birth', f.birthName]);
   if ((f.otherNames || []).length) rows.push(['Other last names', f.otherNames.join(', ')]);
   if (e.line) rows.push([e.self ? 'Where you fit' : 'Where they fit', e.line]);
@@ -545,9 +554,9 @@ function openEdit(id, restore, fromReview) {
     const earlier = [id, ...linkIds].flatMap(t => (OWN_SUGG.get(t) || []).map(s => s.id));
     try {
       const n0 = namesFromPerson(b), was0 = namesToData(n0.last, n0.birthName, n0.otherNames), now0 = namesToData(f.last, f.birthName, f.otherNames);
-      const was = { first_name: b.placeholder ? '' : b.first, middle_name: b.middle || '', nicknames: b.nicknames || '', birth_surname: was0.birth_surname, married_names: JSON.stringify(was0.married_names), living: lv,
+      const was = { first_name: b.placeholder ? '' : b.first, middle_name: b.middle || '', nicknames: b.nicknames || '', suffix: normSuffix(b.suffix), birth_surname: was0.birth_surname, married_names: JSON.stringify(was0.married_names), living: lv,
         birth_date: b.bornRaw || '', death_date: b.diedRaw || '', birth_place: b.bornPlace || '', notes: b.notes || '', sex: b.sex || '' };
-      const now = { first_name: f.first, middle_name: f.middle, nicknames: f.nick, birth_surname: now0.birth_surname, married_names: JSON.stringify(now0.married_names), living: f.living, birth_date: toFuzzy(f.born, 'Born'),
+      const now = { first_name: f.first, middle_name: f.middle, nicknames: f.nick, suffix: normSuffix(f.suffix), birth_surname: now0.birth_surname, married_names: JSON.stringify(now0.married_names), living: f.living, birth_date: toFuzzy(f.born, 'Born'),
         death_date: toFuzzy(f.died, 'Died'), birth_place: f.bornPlace, notes: f.notes, sex: f.sex || '' };
       if (f.noName && !b.placeholder) now.first_name = 'Unknown';
       changes = Object.keys(now).filter(k => now[k] !== was[k])

@@ -113,11 +113,13 @@ $('#meYes').onclick = () => { $('#meBar').hidden = true; openIntro(2); };
 $('#meNo').onclick = () => { meBarOff = true; updateMeBar(); };
 // typed: the name searched on "Which one is you?", carried into the form so they don't type it twice.
 function addMeFlow(typed = '') {
-  const w = typed.trim().split(/\s+/).filter(Boolean).map(x => x[0].toUpperCase() + x.slice(1));
+  const w = typed.trim().replace(/,/g, ' ').split(/\s+/).filter(Boolean).map(x => x[0].toUpperCase() + x.slice(1));
+  // "John Hale Jr": the last word is a suffix, not the last name (2026-11-29).
+  const suffix = w.length > 2 && isSuffixWord(w[w.length - 1]) ? normSuffix(w.pop()) : '';
   // A full name fills first and last. One word goes to Last name when it's a family name already in the tree
   // ("Isaacs"), otherwise to First name (2026-11-22: "Linda" was typed twice and then asked for again).
   const lasts = new Set([...G.people.values()].flatMap(p => [p.last, p.birthSurname, ...(p.married || [])]).filter(Boolean).map(x => x.toLowerCase()));
-  const fields = w.length > 1 ? { first: w[0], last: w[w.length - 1], living: 'living' }
+  const fields = w.length > 1 ? { first: w[0], last: w[w.length - 1], suffix, living: 'living' }
     : w.length === 1 ? (lasts.has(w[0].toLowerCase()) ? { last: w[0], living: 'living' } : { first: w[0], living: 'living' }) : null;
   const go = (id, extra = {}) => openAdd(id, { self: true, rel: 'child', ...(fields ? { fields } : {}), ...extra });
   if (!G.people.size) { go(null); return; }

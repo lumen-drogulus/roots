@@ -50,7 +50,7 @@ test('public view of a living person: names, maiden name, gender, birth year, so
   assert.strictEqual(tree.meta.view, 'public');
   const mom = tree.people.find(p => p.id === ids['new:mom']);
   assert.deepStrictEqual(Object.keys(mom).sort(), ['added_by', 'birth_date', 'birth_surname', 'first_name', 'id', 'is_placeholder',
-    'last_name', 'living', 'married_names', 'middle_name', 'nicknames', 'sex', 'source'].sort());
+    'last_name', 'living', 'married_names', 'middle_name', 'nicknames', 'sex', 'source', 'suffix'].sort());
   assert.strictEqual(mom.last_name, 'Ruzicka');
   assert.strictEqual(mom.birth_surname, 'Maidenly');
   assert.strictEqual(mom.sex, 'female');
@@ -693,6 +693,48 @@ test('contact email: own row only, checked, removable, owner-only, never in any 
   // A formula-looking address is stored as text.
   assert.strictEqual(t.post({ action: 'set_email', token: TOK_STRANGER, email: '=cmd@evil.com' }).ok, true);
   assert.strictEqual(t.formulaWrites.length, 0);
+});
+
+test('suffix: tidied, public for living people, in names, editable by its own sender, correctable by suggestion', () => {
+  const { t, key, ids } = setup();
+  const P = t.sheets.People._data[0];
+  const cell = (id, f) => t.sheets.People._data.find(x => x[0] === id)[P.indexOf(f)];
+  // The usual spellings come out the same; anything else stays as typed.
+  const r = t.post({ action: 'submit', token: TOK_LINDA, display_name: 'Linda', items: [
+    { kind: 'person', ref: 'new:a', data: { first_name: 'Al', birth_surname: 'Ruzicka', suffix: ' jr ', living: 'living' } },
+    { kind: 'person', ref: 'new:b', data: { first_name: 'Bo', birth_surname: 'Ruzicka', suffix: 'Junior', living: 'living' } },
+    { kind: 'person', ref: 'new:c', data: { first_name: 'Cy', birth_surname: 'Ruzicka', suffix: 'iii', living: 'living' } },
+    { kind: 'person', ref: 'new:d', data: { first_name: 'Di', birth_surname: 'Ruzicka', suffix: '3rd', living: 'living' } },
+    { kind: 'person', ref: 'new:e', data: { first_name: 'Ed', birth_surname: 'Ruzicka', suffix: 'Esq.', living: 'living' } },
+    { kind: 'person', ref: 'new:f', data: { first_name: 'Flo', birth_surname: 'Ruzicka', suffix: 'SR.', living: 'living' } },
+    { kind: 'relationship', type: 'parent_child', a: ids['new:me'], b: 'new:a' }
+  ] });
+  assert.strictEqual(r.ok, true, JSON.stringify(r));
+  assert.deepStrictEqual(['new:a', 'new:b', 'new:c', 'new:d', 'new:e', 'new:f'].map(k => cell(r.ids[k], 'suffix')), ['Jr.', 'Jr.', 'III', 'III', 'Esq.', 'Sr.']);
+  // A suffix alone isn't a name.
+  assert.strictEqual(t.post({ action: 'submit', token: TOK_LINDA, items: [{ kind: 'person', data: { suffix: 'Jr.' } }] }).ok, false);
+  // Their own pending entry comes back with it, and own_edit can change or clear it; an edit that doesn't mention it keeps it.
+  const A = r.ids['new:a'];
+  assert.strictEqual(t.get({ token: TOK_LINDA }).own.people.find(p => p.id === A).suffix, 'Jr.');
+  t.post({ action: 'own_edit', token: TOK_LINDA, id: A, data: { first_name: 'Al', birth_surname: 'Ruzicka', living: 'living' } });
+  assert.strictEqual(cell(A, 'suffix'), 'Jr.', 'an edit without the field leaves it');
+  t.post({ action: 'own_edit', token: TOK_LINDA, id: A, data: { first_name: 'Al', birth_surname: 'Ruzicka', suffix: 'Sr', living: 'living' } });
+  assert.strictEqual(cell(A, 'suffix'), 'Sr.');
+  t.post({ action: 'own_edit', token: TOK_LINDA, id: A, data: { first_name: 'Al', birth_surname: 'Ruzicka', suffix: '', living: 'living' } });
+  assert.strictEqual(cell(A, 'suffix'), '', 'an empty suffix clears it');
+  // Public for a living person once approved, and part of the name the approvals queue shows.
+  const q = t.post({ action: 'admin_queue', key });
+  t.post({ action: 'admin_approve', key, items: q.batches[0].items.map(i => ({ kind: i.kind, id: i.row.id })) });
+  const pub = t.get({}).people.find(p => p.id === r.ids['new:f']);
+  assert.strictEqual(pub.living, true);
+  assert.strictEqual(pub.suffix, 'Sr.');
+  // A correction to a confirmed person's suffix goes through the queue like any field.
+  t.post({ action: 'submit', token: TOK_LINDA, items: [{ kind: 'suggestion', target_id: ids['new:gpa'], field: 'suffix', value: 'sr' }] });
+  const s = t.post({ action: 'admin_queue', key }).batches[0].items[0];
+  assert.strictEqual(s.kind, 'suggestion');
+  t.post({ action: 'admin_approve', key, items: [{ kind: 'suggestion', id: s.row.id }] });
+  assert.strictEqual(t.get({}).people.find(p => p.id === ids['new:gpa']).suffix, 'Sr.');
+  assert.deepStrictEqual(t.env._errors, []);
 });
 
 test('no unexpected server errors were logged', () => {

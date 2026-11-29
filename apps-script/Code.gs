@@ -31,7 +31,7 @@ var CONFIG = {
 var SCHEMA = {
   People: ['id', 'status', 'first_name', 'middle_name', 'birth_surname', 'married_names', 'nicknames', 'sex', 'living',
     'birth_date', 'birth_place', 'death_date', 'death_place', 'notes', 'is_placeholder', 'merged_into', 'merge_log',
-    'source', 'submitted_by', 'submitted_at', 'batch_id', 'reviewed_at', 'adoption_shown'],
+    'source', 'submitted_by', 'submitted_at', 'batch_id', 'reviewed_at', 'adoption_shown', 'suffix'],   // suffix: Jr., Sr., III (2026-11-29)
   Relationships: ['id', 'status', 'type', 'person_a', 'person_b', 'subtype', 'start_date', 'end_date',
     'source', 'submitted_by', 'submitted_at', 'batch_id', 'reviewed_at'],
   Suggestions: ['id', 'status', 'target_id', 'field', 'proposed_value', 'previous_value',
@@ -58,7 +58,7 @@ var PARTNER_SUBTYPES = ['married', 'partner', 'divorced', 'former', 'widowed', '
 
 // Fields a contributor may set on a person, and how each is validated.
 var PERSON_FIELDS = {
-  first_name: 'text', middle_name: 'text', birth_surname: 'text', married_names: 'list', nicknames: 'text',
+  first_name: 'text', middle_name: 'text', birth_surname: 'text', married_names: 'list', nicknames: 'text', suffix: 'suffix',
   sex: 'sex', living: 'living', birth_date: 'date', birth_place: 'text', death_date: 'date', death_place: 'text',
   notes: 'notes', is_placeholder: 'bool'
 };
@@ -393,7 +393,7 @@ function contributorName_(db, contributorId) {
   if (!c || c.status !== 'approved' || !c.person_id) return null;
   var p = resolvePerson_(db, c.person_id);
   if (!p || p.status !== 'approved') return null;
-  return [p.first_name, currentSurname_(p)].filter(String).join(' ') || null;
+  return withSuffix_([p.first_name, currentSurname_(p)].filter(String).join(' '), p) || null;
 }
 
 /** Which view a caller gets: owner (admin key), family (an approved "this is me"), or public. */
@@ -416,6 +416,7 @@ function publicPerson_(db, p, tier) {
     first_name: p.first_name,
     middle_name: p.middle_name,   // public for everyone (Jonny, 2026-11-20): tells apart relatives with the same name
     nicknames: p.nicknames,
+    suffix: p.suffix,             // public for everyone (Jonny, 2026-11-29): Jr. and Sr. tell a father and son apart
     last_name: currentSurname_(p),
     birth_surname: p.birth_surname,         // maiden and earlier names public for everyone (Jonny, 2026-11-22)
     married_names: marriedList_(p),
@@ -537,7 +538,7 @@ function ownView_(db, me) {
     claim_status: me.person_id ? me.status : '',
     people: db.People.rows.filter(pending).map(function (p) {
       return { id: p.id, first_name: p.first_name, middle_name: p.middle_name, birth_surname: p.birth_surname,
-        married_names: marriedList_(p), nicknames: p.nicknames, sex: p.sex, living: p.living, birth_date: p.birth_date,
+        married_names: marriedList_(p), nicknames: p.nicknames, suffix: p.suffix, sex: p.sex, living: p.living, birth_date: p.birth_date,
         birth_place: p.birth_place, death_date: p.death_date, death_place: p.death_place, notes: p.notes,
         is_placeholder: isTrue_(p.is_placeholder), source: p.source, submitted_at: p.submitted_at };
     }),
@@ -780,7 +781,7 @@ function ownEdit_(db, body) {
       db.People.set(row, f, f === 'married_names' ? (married ? data.married_names : '') : (data[f] || ''));
     });
     db.People.set(row, 'living', data.living || 'unknown');
-    ['sex', 'death_place', 'is_placeholder'].forEach(function (f) { if (f in data) db.People.set(row, f, data[f]); });
+    ['sex', 'suffix', 'death_place', 'is_placeholder'].forEach(function (f) { if (f in data) db.People.set(row, f, data[f]); });
   } else if (hit.table === 'Relationships') {
     var sub = cleanText_(input.subtype, 20).toLowerCase();
     if ((row.type === 'partner' ? PARTNER_SUBTYPES : PC_SUBTYPES).indexOf(sub) < 0) throw userError_('Unknown kind of link.');
@@ -1015,6 +1016,18 @@ function cleanDate_(v, where, field) {
   return String(s);
 }
 
+/* Suffix (2026-11-29): Jr., Sr., II, III. The usual ways of typing one come out the same, so "jr", "Jr" and "Junior"
+ * don't read as three different names; anything else is kept as typed. The page does the same before sending. */
+function normSuffix_(v) {
+  var t = String(v || '').replace(/^[\s,]+|[\s,]+$/g, '');
+  var k = t.toLowerCase().replace(/\./g, '');
+  var fixed = { jr: 'Jr.', junior: 'Jr.', sr: 'Sr.', senior: 'Sr.', '2nd': 'II', '3rd': 'III', '4th': 'IV', '5th': 'V' }[k];
+  if (fixed) return fixed;
+  return /^[ivx]{1,5}$/.test(k) ? k.toUpperCase() : t;
+}
+// A suffix goes after the last name, without a comma: "Michael Ruzicka Jr.".
+function withSuffix_(name, p) { return name && p.suffix ? name + ' ' + p.suffix : name; }
+
 function cleanFields_(input, spec, where) {
   var out = {};
   Object.keys(spec).forEach(function (f) {
@@ -1023,6 +1036,7 @@ function cleanFields_(input, spec, where) {
     switch (spec[f]) {
       case 'text': out[f] = cleanText_(v, CONFIG.MAX_TEXT); break;
       case 'notes': out[f] = cleanText_(v, CONFIG.MAX_NOTES); break;
+      case 'suffix': out[f] = normSuffix_(cleanText_(v, 20)); break;
       case 'list':
         var arr = Array.isArray(v) ? v : (v ? [v] : []);
         out[f] = JSON.stringify(arr.map(function (x) { return cleanText_(x, CONFIG.MAX_TEXT); }).filter(String).slice(0, 10));
@@ -1167,7 +1181,7 @@ function setEmail_(db, body) {
 
 function shortName_(p) {
   if (!p) return '';
-  var name = [p.first_name, currentSurname_(p)].filter(String).join(' ');
+  var name = withSuffix_([p.first_name, currentSurname_(p)].filter(String).join(' '), p);
   return name || (isTrue_(p.is_placeholder) ? 'Unknown' : '(no name)');
 }
 
@@ -1249,7 +1263,7 @@ function photoLabel_(f) {
 function personLabel_(db, id) {
   var p = db.People.get(id);
   if (!p) return '(missing ' + id + ')';
-  var name = [p.first_name, p.middle_name, p.birth_surname].filter(String).join(' ');
+  var name = withSuffix_([p.first_name, p.middle_name, p.birth_surname].filter(String).join(' '), p);
   var m = marriedList_(p);
   if (m.length) name += ' (' + m.join(', ') + ')';
   if (!name) name = isTrue_(p.is_placeholder) ? 'Unknown' : '(no name)';

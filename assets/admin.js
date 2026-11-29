@@ -65,10 +65,10 @@ function when(iso) {
 }
 function personName(r) {
   const married = (() => { try { return JSON.parse(r.married_names || '[]'); } catch (e) { return []; } })();
-  const n = [r.first_name, r.middle_name, r.birth_surname].filter(Boolean).join(' ') || (r.is_placeholder === 'true' ? 'Unknown person' : '(no name)');
+  const n = [r.first_name, r.middle_name, r.birth_surname, r.suffix].filter(Boolean).join(' ') || (r.is_placeholder === 'true' ? 'Unknown person' : '(no name)');
   return married.length ? `${n} (${married.join(', ')})` : n;
 }
-const FIELD = { first_name: 'First name', middle_name: 'Middle name', birth_surname: 'Last name at birth', married_names: 'Later last names', nicknames: 'Goes by',
+const FIELD = { first_name: 'First name', middle_name: 'Middle name', birth_surname: 'Last name at birth', married_names: 'Later last names', nicknames: 'Goes by', suffix: 'Suffix',
   sex: 'Sex', living: 'Living', birth_date: 'Born', birth_place: 'Birthplace', death_date: 'Died', death_place: 'Place of death', notes: 'Notes',
   is_placeholder: 'Unknown placeholder', subtype: 'Kind of link', start_date: 'Start', end_date: 'End',
   caption: 'Caption', date_taken: 'When', place: 'Where', kind: 'Photo or document' };
@@ -262,7 +262,7 @@ function editPerson(row, it) {
   const f = (k, label, type = 'text', wide = false) => `<label class="${wide ? 'wide' : ''}">${label}${type === 'textarea' ? `<textarea name="${k}" rows="3">${esc(r[k])}</textarea>` : `<input name="${k}" value="${esc(r[k])}">`}</label>`;
   const g = document.createElement('form');
   g.className = 'editgrid';
-  g.innerHTML = f('first_name', 'First name') + f('middle_name', 'Middle name') + f('birth_surname', 'Last name at birth') + f('nicknames', 'Known as') +
+  g.innerHTML = f('first_name', 'First name') + f('middle_name', 'Middle name') + f('birth_surname', 'Last name at birth') + f('suffix', 'Suffix (Jr., Sr., III)') + f('nicknames', 'Known as') +
     `<label>Living<select name="living">${['living', 'deceased', 'unknown'].map(v => `<option${r.living === v ? ' selected' : ''}>${v}</option>`).join('')}</select></label>` +
     `<label>Sex<select name="sex">${['', 'female', 'male', 'other'].map(v => `<option value="${v}"${r.sex === v ? ' selected' : ''}>${v || 'not given'}</option>`).join('')}</select></label>` +
     f('birth_date', 'Born (e.g. about:1932, exact:1932-05-14)') + f('birth_place', 'Birthplace') + f('death_date', 'Died') + f('death_place', 'Place of death') +
@@ -691,7 +691,7 @@ if (matchMedia('(hover: hover)').matches) {
  * is never cached; when it's newer, refresh this page's files once and reload. Never mid-form: a busy page waits
  * for its next check. One reload per version, so a slow CDN can't cause a loop. ---- */
 (function () {
-  const BUILD = 'e2e37c9eba';
+  const BUILD = '4a6ef06496';
   let last = 0;
   async function check() {
     if (Date.now() - last < 60000) return;

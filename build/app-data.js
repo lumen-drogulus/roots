@@ -79,10 +79,19 @@ const PHOTOS = new Map();  // person id -> approved photos
 const PT_ID = new Map();   // 'idA~idB' (sorted) -> approved partner relationship id
 const PC_ID = new Map();   // 'parent>child' -> approved relationship id, for correcting the kind of parent
 
+/* Suffix (2026-11-29): Jr., Sr., II, III. The usual ways of typing one come out the same; anything else stays as typed.
+   The API does the same, so the Sheet stays tidy whichever side it came through. */
+function normSuffix(v) {
+  const t = String(v || '').replace(/^[\s,]+|[\s,]+$/g, ''), k = t.toLowerCase().replace(/\./g, '');
+  const fixed = { jr: 'Jr.', junior: 'Jr.', sr: 'Sr.', senior: 'Sr.', '2nd': 'II', '3rd': 'III', '4th': 'IV', '5th': 'V' }[k];
+  return fixed || (/^[ivx]{1,5}$/.test(k) ? k.toUpperCase() : t);
+}
+// A word typed after a name that is a suffix, not a last name ("John Hale Jr").
+const isSuffixWord = w => /^(jr|sr|junior|senior|2nd|3rd|4th|5th|[iv]{2,4}|v)\.?$/i.test(w || '');
 function fromPublic(p) {
   const married = p.married_names || [];
   return {
-    id: p.id, first: p.first_name || '', last: p.last_name || '', middle: p.middle_name || '',
+    id: p.id, first: p.first_name || '', last: p.last_name || '', middle: p.middle_name || '', suffix: p.suffix || '',
     birth: p.birth_surname && p.birth_surname !== p.last_name ? p.birth_surname : '',
     birthSurname: p.birth_surname || '', married,
     born: fuzzyShort(p.birth_date), died: fuzzyShort(p.death_date), bornRaw: p.birth_date || '', diedRaw: p.death_date || '',
@@ -97,7 +106,7 @@ function fromOwn(p) {
   const born = parseFuzzy(p.birth_date);
   const living = raw === 'living' || (raw !== 'deceased' && !p.death_date && !(born && born.q !== 'after' && born.y <= new Date().getFullYear() - 110));
   return {
-    id: p.id, first: p.first_name || '', last: married.length ? married[married.length - 1] : (p.birth_surname || ''), middle: p.middle_name || '',
+    id: p.id, first: p.first_name || '', last: married.length ? married[married.length - 1] : (p.birth_surname || ''), middle: p.middle_name || '', suffix: p.suffix || '',
     birth: married.length ? p.birth_surname || '' : '', birthSurname: p.birth_surname || '', married,
     born: fuzzyShort(p.birth_date), died: fuzzyShort(p.death_date), bornRaw: p.birth_date || '', diedRaw: p.death_date || '',
     bornPlace: p.birth_place || '', diedPlace: p.death_place || '', notes: p.notes || '', source: p.source || '', nicknames: p.nicknames || '',
@@ -117,6 +126,7 @@ function applyOwnChange(p, field, v) {
   const s = v === undefined || v === null ? '' : v;
   if (field === 'first_name') p.first = s;
   else if (field === 'middle_name') p.middle = s;
+  else if (field === 'suffix') p.suffix = s;
   else if (field === 'nicknames') p.nicknames = s;
   else if (field === 'birth_surname' || field === 'married_names') {
     if (field === 'birth_surname') p.birthSurname = s; else p.married = Array.isArray(s) ? s : [];

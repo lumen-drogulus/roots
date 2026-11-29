@@ -609,3 +609,6 @@ body.photomode .builtby { display: none; }
 .staycard .nbtn { padding: 7px 14px; font-size: 14px; }
 .private .trackline { flex: 1 1 100%; margin-left: 28px; font-size: 13px; opacity: .85; }
 .trackhelp { margin-top: 14px; }
+
+/* Suffix (2026-11-29): a narrow dropdown beside "Last name now". */
+.row2.sfx { grid-template-columns: 1fr 6.6em; }
