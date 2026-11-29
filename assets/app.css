@@ -612,3 +612,6 @@ body.photomode .builtby { display: none; }
 
 /* Suffix (2026-11-29): a narrow dropdown beside "Last name now". */
 .row2.sfx { grid-template-columns: 1fr 6.6em; }
+/* Not their step-parent (v1.36): "Dan is your stepfather through Debby. Not right?" */
+.steprow .linkbtn { border: 0; background: none; color: var(--ink-soft, #4A564F); cursor: pointer; padding: 4px 2px; font: inherit; text-decoration: underline; text-underline-offset: 3px; }
+#stepAsk input { font-size: 16px; }

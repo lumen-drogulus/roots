@@ -737,6 +737,50 @@ test('suffix: tidied, public for living people, in names, editable by its own se
   assert.deepStrictEqual(t.env._errors, []);
 });
 
+test('not their step-parent: own list (never in relationships), queued, approved, taken back by a wrong-link report', () => {
+  const { t, key, ids } = setup();
+  // Carol's ex, never Jonny's step-parent: the shape of John Borders and Chris Ogle.
+  const seed = t.post({ action: 'submit', key, token: TOK_JONNY, items: [
+    { kind: 'person', ref: 'new:ex', data: { first_name: 'Walt', birth_surname: 'Early', living: 'deceased', sex: 'male' } },
+    { kind: 'relationship', type: 'partner', a: ids['new:mom'], b: 'new:ex', subtype: 'divorced' }] });
+  const ex = seed.ids['new:ex'];
+  const r = t.post({ action: 'submit', token: TOK_LINDA, display_name: 'Linda', items: [{ kind: 'relationship', type: 'no_step', a: ex, b: ids['new:me'], subtype: 'step', start_date: 'exact:1900', source: 'Walt died first' }] });
+  assert.strictEqual(r.ok, true, JSON.stringify(r));
+  const row = t.post({ action: 'admin_tree', key }).Relationships.find(x => x.type === 'no_step');
+  assert.strictEqual(row.subtype, '', 'no kind kept');
+  assert.strictEqual(row.start_date, '', 'no dates kept');
+  // The submitter sees it on its own list; nobody else sees it yet; it never rides in relationships.
+  const mine = t.get({ token: TOK_LINDA });
+  assert.deepStrictEqual(mine.own.no_step.map(x => [x.a, x.b]), [[ex, ids['new:me']]]);
+  assert.ok(!mine.own.relationships.some(x => x.type === 'no_step'));
+  assert.deepStrictEqual(t.get({}).no_step, []);
+  // A duplicate from the same relative is skipped.
+  const again = t.post({ action: 'submit', token: TOK_LINDA, items: [{ kind: 'relationship', type: 'no_step', a: ex, b: ids['new:me'] }] });
+  assert.strictEqual(again.skipped.length, 1);
+  // It can't be edited in place, only taken back.
+  const ed = t.post({ action: 'own_edit', token: TOK_LINDA, id: row.id, data: { subtype: 'step' } });
+  assert.strictEqual(ed.ok, false);
+  const q = t.post({ action: 'admin_queue', key }).batches.flatMap(b => b.items).find(i => i.kind === 'relationship');
+  assert.strictEqual(q.row.type, 'no_step');
+  t.post({ action: 'admin_approve', key, items: [{ kind: 'relationship', id: row.id }] });
+  for (const view of [t.get({}), t.post({ action: 'tree', key })]) {
+    assert.deepStrictEqual(view.no_step.map(x => [x.a, x.b]), [[ex, ids['new:me']]], 'public and owner both get it');
+    assert.ok(!view.relationships.some(x => x.type === 'no_step'), 'never in relationships');
+  }
+  // Only taking it back is allowed: a kind change is refused, a wrong-link report works and reads plainly.
+  const kind = t.post({ action: 'submit', token: TOK_LINDA, items: [{ kind: 'suggestion', target_id: row.id, field: 'subtype', value: 'step' }] });
+  assert.strictEqual(kind.ok, false);
+  t.post({ action: 'submit', token: TOK_LINDA, items: [{ kind: 'suggestion', target_id: row.id, field: 'remove', value: 'removed' }] });
+  const s = t.post({ action: 'admin_queue', key }).batches.flatMap(b => b.items).find(i => i.kind === 'suggestion');
+  assert.ok(/the note that Walt.*was never Jonny.*step-parent/.test(s.target_label), s.target_label);
+  t.post({ action: 'admin_approve', key, items: [{ kind: 'suggestion', id: s.row.id }] });
+  assert.deepStrictEqual(t.get({}).no_step, []);
+  // The owner's applies at once.
+  t.post({ action: 'submit', key, token: TOK_JONNY, items: [{ kind: 'relationship', type: 'no_step', a: ex, b: ids['new:me'] }] });
+  assert.strictEqual(t.get({}).no_step.length, 1);
+  assert.deepStrictEqual(t.env._errors, []);
+});
+
 test('no unexpected server errors were logged', () => {
   // each test builds a fresh env; this one just checks a full happy path is clean
   const { t } = setup();

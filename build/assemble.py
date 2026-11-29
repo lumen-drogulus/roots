@@ -420,10 +420,14 @@ engine = rep(engine, "    if (t.parents.length === 2) { pedPlace(t.parents[0], x
   "    if (t.parents.length === 2) { occupy(g + 1, x - t.da, x + t.db); pedPlace(t.parents[0], x - t.da, g + 1); pedPlace(t.parents[1], x + t.db, g + 1); }")
 # A former partner (together once, never married) doesn't make their children stepchildren, or them a step-parent
 # (2026-11-22: Sharon, Kayla's daughter with Caesar, read as Jonny's stepchild).
+# Not their step-parent (2026-11-29, v1.36): someone said so, or the dates rule it out (stepRuledOut in app-data.js).
+# Then a parent's partner reads as that parent's husband or wife ("Beverly's ex-husband"), not Stepfather.
 engine = rep(engine, "  if (path === 'UP') return w('Stepfather', 'Stepmother', 'Step-parent');\n",
-  "  const ptSub = (x, y) => (partnersOf(x).find(z => z.id === y) || {}).sub;\n  if (path === 'UP' && ptSub(chain[0], id) !== 'former') return w('Stepfather', 'Stepmother', 'Step-parent');\n")
-engine = rep(engine, "  if (path === 'UPD' && !siblingsOf(v).some(x => x.id === id))", "  if (path === 'UPD' && ptSub(chain[0], chain[1]) !== 'former' && !siblingsOf(v).some(x => x.id === id))")
-engine = rep(engine, "  if (path === 'PD') return w('Stepson', 'Stepdaughter', 'Stepchild');", "  if (path === 'PD' && ptSub(v, chain[0]) !== 'former') return w('Stepson', 'Stepdaughter', 'Stepchild');")
+  "  const ptSub = (x, y) => (partnersOf(x).find(z => z.id === y) || {}).sub;\n"
+  "  if (path === 'UP' && ptSub(chain[0], id) !== 'former' && !stepRuledOut(id, v)) return w('Stepfather', 'Stepmother', 'Step-parent');\n"
+  "  if (path === 'UP' && ptSub(chain[0], id) !== 'former') { const ps = ptSub(chain[0], id); return (P(chain[0]).first || 'Unknown') + \"'s \" + (ps === 'divorced' ? w('ex-husband', 'ex-wife', 'former spouse') : w('husband', 'wife', 'partner')); }\n")
+engine = rep(engine, "  if (path === 'UPD' && !siblingsOf(v).some(x => x.id === id))", "  if (path === 'UPD' && ptSub(chain[0], chain[1]) !== 'former' && !stepRuledOut(chain[1], v) && !siblingsOf(v).some(x => x.id === id))")
+engine = rep(engine, "  if (path === 'PD') return w('Stepson', 'Stepdaughter', 'Stepchild');", "  if (path === 'PD' && ptSub(v, chain[0]) !== 'former' && !stepRuledOut(v, id)) return w('Stepson', 'Stepdaughter', 'Stepchild');")
 ui = open('build/app-ui.js').read()
 assert "STATE.all" not in ui
 ui = ui.replace("changes = Object.keys(now).filter(k => now[k] !== was[k] && !(k === 'living' && now[k] === 'unknown' && was[k] !== 'unknown' && false))", "changes = Object.keys(now).filter(k => now[k] !== was[k])")

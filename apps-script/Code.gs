@@ -471,8 +471,13 @@ function publicTree_(db, token, isAdmin) {
   });
 
   var relationships = db.Relationships.rows
-    .filter(function (r) { return r.status === 'approved' && visible[r.person_a] && visible[r.person_b]; })
+    .filter(function (r) { return r.status === 'approved' && r.type !== 'no_step' && visible[r.person_a] && visible[r.person_b]; })
     .map(function (r) { return publicRelationship_(db, r, livingById, tier); });
+  // "Not their step-parent" rows travel on their own list: a page from before v1.36 reads any row in relationships
+  // that isn't a partnership as a parent link, so it would have drawn John as Chris's father. Public, like step links.
+  var noStep = db.Relationships.rows
+    .filter(function (r) { return r.status === 'approved' && r.type === 'no_step' && visible[r.person_a] && visible[r.person_b]; })
+    .map(noStepOut_);
 
   var tagsByPhoto = {};
   db.PhotoTags.rows.forEach(function (t) {
@@ -505,6 +510,7 @@ function publicTree_(db, token, isAdmin) {
   var out = {
     people: people,
     relationships: relationships,
+    no_step: noStep,
     photos: photos,
     history: history,
     meta: {
@@ -518,6 +524,8 @@ function publicTree_(db, token, isAdmin) {
   if (me) out.own = ownView_(db, me);
   return out;
 }
+
+function noStepOut_(r) { return { id: r.id, a: r.person_a, b: r.person_b, source: r.source }; }
 
 /** What a contributor sees of their own submissions: everything they wrote, still pending, marked unconfirmed by the page. */
 function ownView_(db, me) {
@@ -542,10 +550,11 @@ function ownView_(db, me) {
         birth_place: p.birth_place, death_date: p.death_date, death_place: p.death_place, notes: p.notes,
         is_placeholder: isTrue_(p.is_placeholder), source: p.source, submitted_at: p.submitted_at };
     }),
-    relationships: db.Relationships.rows.filter(pending).map(function (r) {
+    relationships: db.Relationships.rows.filter(function (r) { return pending(r) && r.type !== 'no_step'; }).map(function (r) {
       return { id: r.id, type: r.type, a: r.person_a, b: r.person_b, subtype: r.subtype, start_date: r.start_date,
         end_date: r.end_date, source: r.source };
     }),
+    no_step: db.Relationships.rows.filter(function (r) { return pending(r) && r.type === 'no_step'; }).map(noStepOut_),
     suggestions: db.Suggestions.rows.filter(pending).map(function (s) {
       return { id: s.id, target_id: s.target_id, field: s.field, value: parseJsonValue_(s.proposed_value), source: s.source };
     }),
@@ -657,6 +666,7 @@ function itemsInLastDay_(db, contributorId) {
  * Items (refs starting with "new:" point at people created earlier in the same batch):
  *   { kind:'person', ref:'new:1', data:{ first_name, ... } }
  *   { kind:'relationship', type:'parent_child'|'partner', a, b, subtype?, start_date?, end_date?, source? }   (parent_child: a is the parent)
+ *   { kind:'relationship', type:'no_step', a, b, source? }   a was never b's step-parent, though a was with one of b's parents
  *   { kind:'suggestion', target_id, field, value, source? }
  *   { kind:'tag', photo_id, person_id }
  *   { kind:'claim', person }           "this person is me"
@@ -783,6 +793,7 @@ function ownEdit_(db, body) {
     db.People.set(row, 'living', data.living || 'unknown');
     ['sex', 'suffix', 'death_place', 'is_placeholder'].forEach(function (f) { if (f in data) db.People.set(row, f, data[f]); });
   } else if (hit.table === 'Relationships') {
+    if (row.type === 'no_step') throw userError_('Take that one back instead.');
     var sub = cleanText_(input.subtype, 20).toLowerCase();
     if ((row.type === 'partner' ? PARTNER_SUBTYPES : PC_SUBTYPES).indexOf(sub) < 0) throw userError_('Unknown kind of link.');
     db.Relationships.set(row, 'subtype', sub);
@@ -833,14 +844,21 @@ function validateItem_(ctx, item, i) {
 
   if (item.kind === 'relationship') {
     var type = item.type;
-    if (type !== 'parent_child' && type !== 'partner') throw userError_(where + 'unknown relationship type.');
+    if (type !== 'parent_child' && type !== 'partner' && type !== 'no_step') throw userError_(where + 'unknown relationship type.');
     var a = checkPersonRef_(ctx, item.a, where);
     var b = checkPersonRef_(ctx, item.b, where);
     if (a === b) throw userError_(where + 'a person cannot be related to themselves.');
-    var rf = cleanFields_({ subtype: item.subtype, start_date: item.start_date, end_date: item.end_date }, RELATIONSHIP_FIELDS, where);
-    var allowed = type === 'parent_child' ? PC_SUBTYPES : PARTNER_SUBTYPES;
-    if (rf.subtype && allowed.indexOf(rf.subtype) < 0) throw userError_(where + 'unknown kind of ' + (type === 'partner' ? 'partnership.' : 'parent link.'));
-    if (!rf.subtype) rf.subtype = type === 'parent_child' ? 'biological' : 'unknown';
+    var rf;
+    if (type === 'no_step') {
+      // "Not their step-parent" (2026-11-29): the tree counts a parent's partner as a step-parent; this row says that
+      // guess is wrong for this one child (John Borders died before Chris was born). No kind, no dates.
+      rf = { subtype: '' };
+    } else {
+      rf = cleanFields_({ subtype: item.subtype, start_date: item.start_date, end_date: item.end_date }, RELATIONSHIP_FIELDS, where);
+      var allowed = type === 'parent_child' ? PC_SUBTYPES : PARTNER_SUBTYPES;
+      if (rf.subtype && allowed.indexOf(rf.subtype) < 0) throw userError_(where + 'unknown kind of ' + (type === 'partner' ? 'partnership.' : 'parent link.'));
+      if (!rf.subtype) rf.subtype = type === 'parent_child' ? 'biological' : 'unknown';
+    }
     if (!isRef_(a) && !isRef_(b)) {
       if (findRelationship_(db, type, a, b, ctx.me.id)) return { skip: { index: i, reason: 'already in the tree' } };
       if (type === 'parent_child' && isAncestor_(db, b, a, ctx.me.id)) throw userError_(where + 'that would make someone their own ancestor.');
@@ -873,6 +891,7 @@ function validateItem_(ctx, item, i) {
         }
       };
     }
+    if (target.type === 'no_step') throw userError_(where + 'that one can only be taken back.');
     if (!fields[item.field]) throw userError_(where + 'that detail cannot be changed.');
     var one = {};
     one[item.field] = item.value;
@@ -1250,6 +1269,7 @@ function adminTree_(db) {
 // A link in words, for the approval queue: "Kayla Vorhees is the parent of Jonathon Ruzicka".
 function relLabel_(db, r) {
   if (!r) return 'a link that no longer exists';
+  if (r.type === 'no_step') return 'the note that ' + personLabel_(db, r.person_a) + ' was never ' + personLabel_(db, r.person_b) + "'s step-parent";
   return r.type === 'partner' ? personLabel_(db, r.person_a) + ' and ' + personLabel_(db, r.person_b) + ' as partners'
     : personLabel_(db, r.person_a) + ' as the parent of ' + personLabel_(db, r.person_b);
 }

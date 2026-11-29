@@ -85,6 +85,17 @@ const FIELD_WORDS = { first_name: 'first name', middle_name: 'middle name', nick
   married_names: 'last names', living: 'living or not', birth_date: 'birth date', death_date: 'death date', birth_place: 'birthplace',
   death_place: 'place of death', notes: 'story', sex: 'sex', is_placeholder: 'name' };
 const whoIs = q => q.placeholder ? 'an unknown person' : displayName(q);
+/* Step-parents by marriage (2026-11-29, v1.36): the partners of id's parents who aren't id's parents, each with the
+   parent they're with. Former partners (never married) were never counted. Includes ones ruled out, marked `out`. */
+function stepByMarriage(id) {
+  const pars = parentsOf(id), seen = new Map();
+  pars.forEach(par => partnersOf(par).forEach(x => {
+    if (pars.includes(x.id) || x.id === id || seen.has(x.id) || x.sub === 'former' || !P(x.id) || P(x.id).placeholder) return;
+    seen.set(x.id, { sp: x.id, via: par, out: stepRuledOut(x.id, id) });
+  }));
+  return [...seen.values()];
+}
+const stepWord = (sp) => { const q = P(sp), m = q.sex === 'male', f = q.sex === 'female'; return m ? 'stepfather' : f ? 'stepmother' : 'step-parent'; };
 function ownWork(id) {
   const p = P(id), rows = [];
   if (p.edits) {
@@ -102,6 +113,11 @@ function ownWork(id) {
     const [a, b] = k.split(/[>~]/), pair = k.includes('~') ? `${whoIs(P(a))} and ${whoIs(P(b))} were never partners` : `${whoIs(P(a))} is not ${whoIs(P(b))}'s parent`;
     rows.push({ text: esc(s.field === 'remove' ? `You said ${pair}.` : `You changed how ${whoIs(P(a))} and ${whoIs(P(b))} are linked.`), ids: [s.id], ask: 'Take that back?', done: 'Taken back.' });
   }));
+  NO_STEP.forEach(e => {
+    if (e.a !== id && e.b !== id) return;
+    if (e.pending) rows.push({ text: esc(`You said ${whoIs(P(e.a))} was never ${whoIs(P(e.b))}'s ${stepWord(e.a)}.`), ids: [e.id], ask: 'Take that back?', done: 'Taken back.' });
+    else if (e.removing) rows.push({ text: esc(`You said ${whoIs(P(e.a))} is ${whoIs(P(e.b))}'s ${stepWord(e.a)} after all.`), ids: [e.removing], ask: 'Take that back?', done: 'Taken back.' });
+  });
   return rows;
 }
 /* Take back their own unconfirmed entries. If the card in the middle of the tree goes with them, center on a relative who stays. */
@@ -151,6 +167,14 @@ function openPerson(id) {
     ...childrenOf(id).filter(c => kindWords[G.pcSub.get(id + '>' + c)]).map(c => `${esc(p.first || 'They')} is ${esc(displayName(P(c)))}'s ${kindWords[G.pcSub.get(id + '>' + c)]}.`)
   ];
   if (kinLines.length && !p.placeholder) body += `<p class="kinline">${kinLines.join(' ')}</p>`;
+  const v = STATE.viewer, stepQ = !v || !P(v) || p.placeholder || id === v ? null
+    : (stepByMarriage(v).find(x => x.sp === id && !x.out) && { sp: id, child: v, via: stepByMarriage(v).find(x => x.sp === id).via })
+      || (stepByMarriage(id).find(x => x.sp === v && !x.out) && { sp: v, child: id, via: stepByMarriage(id).find(x => x.sp === v).via });
+  if (stepQ) {
+    const mine = stepQ.child === v, line = mine ? `${esc(p.first || displayName(p))} is your ${stepWord(id)} through ${esc(P(stepQ.via).first || displayName(P(stepQ.via)))}.`
+      : `You're ${esc(p.first || displayName(p))}'s ${stepWord(v)} through ${esc(P(stepQ.via).first || displayName(P(stepQ.via)))}.`;
+    body += `<p class="kinline steprow" id="stepRow">${line} <button type="button" class="linkbtn" id="stepNo">Not right?</button></p>`;
+  }
   if (!p.placeholder) missingParentPairs(id).forEach(([a, b]) => {
     body += `<div class="nudge" data-pair="${esc(a + '>' + b)}"><span>Is <b>${esc(displayName(P(a)))}</b> also <b>${esc(displayName(P(b)))}</b>'s parent?</span>
       <span class="nbtns"><button class="nbtn yes" data-yes>Yes, link them</button><button class="nbtn" data-no>No</button></span></div>`;
@@ -191,6 +215,7 @@ function openPerson(id) {
   $('#pAdd').onclick = () => openAdd(id);
   if ($('#pEdit')) $('#pEdit').onclick = () => openEdit(id);
   if ($('#pMe')) $('#pMe').onclick = () => claimMe(id);
+  if (stepQ) $('#stepNo').onclick = () => askNotStep(stepQ.sp, stepQ.child, id);
   wirePhotoSection(id);
   wireAdoptionBox(id);
   wireContactCard(id);
@@ -210,6 +235,26 @@ function openPerson(id) {
       } catch (err) { toast(err.message || "Couldn't link them."); n.querySelectorAll('button').forEach(x => { x.disabled = false; }); }
     };
   });
+}
+
+/* "Not right?" on a step-parent's (or stepchild's) card: says the tree's guess is wrong for this pair. It goes to Jonny
+   like anything else; on their own screen the step label goes at once. */
+function askNotStep(sp, child, cardId) {
+  const row = $('#stepRow'), mine = child === STATE.viewer, word = stepWord(sp);
+  const ask = mine ? `Tell ${OWNER_NAME} that ${esc(P(sp).first || displayName(P(sp)))} was never your ${word}?`
+    : `Tell ${OWNER_NAME} that you were never ${esc(P(child).first || displayName(P(child)))}'s ${word}?`;
+  row.outerHTML = `<div class="nudge" id="stepAsk"><span>${ADMIN_KEY ? ask.replace(`Tell ${OWNER_NAME} that`, 'Mark that') : ask} The marriage stays on the tree; only the step label goes.</span>
+    <div class="field" style="flex:1 1 100%;margin:0"><label for="stepWhy">How do you know? (optional)</label><input id="stepWhy" placeholder="${mine ? 'He died before I was born' : 'They split up before she was born'}"></div>
+    <span class="nbtns"><button class="nbtn yes" id="stepYes">${ADMIN_KEY ? 'Yes, change it' : 'Yes, send it'}</button><button class="nbtn" id="stepKeep">Cancel</button></span></div>`;
+  $('#stepKeep').onclick = () => openPerson(cardId);
+  $('#stepYes').onclick = async () => {
+    const box = $('#stepAsk'); box.querySelectorAll('button,input').forEach(x => { x.disabled = true; });
+    try {
+      await submit([{ kind: 'relationship', type: 'no_step', a: sp, b: child, source: $('#stepWhy').value.trim() }]);
+      toast(ADMIN_KEY ? 'Changed.' : `Sent. ${OWNER_NAME} will confirm it.`);
+      closePanel(); await reload();
+    } catch (err) { toast(err.message || "Couldn't send it."); box.querySelectorAll('button,input').forEach(x => { x.disabled = false; }); }
+  };
 }
 
 /* =====================================================================
@@ -245,6 +290,7 @@ const INFO = {
   sibling: `**Full:** the same two parents.\n**Half:** one parent in common. You'll pick which one, so their line comes from the right parent.\n**Step:** no parent in common. One of their parents is with one of the other's parents.`,
   couple: `**Married:** married now.\n**Partners:** together now, not married.\n**Divorced:** were married, aren't now.\n**Former partners:** were together, never married, and aren't together now.\n**Widowed:** married until one of them died.`,
   living: `**Living:** everyone sees their names, gender and birth year. Their birthday, birthplace and story show only to family ${OWNER_NAME} has confirmed.\n**Passed away:** everything you add shows once ${OWNER_NAME} confirms it.\n**Not sure:** treated like Living until someone marks them Passed away.`,
+  step: `The tree counts a parent's husband, wife or partner as a **step-parent** on its own.\n**Not their step-parent:** the guess is wrong here, for example they died or split up before this person was born. The marriage stays; only the step label goes.`,
   which: `**Someone new:** they aren't on the tree yet.\n**Already in the tree:** they're on it somewhere, maybe as Unknown. Pick them from the list so they get linked, not added a second time.\nAdding someone who's already there makes a duplicate that ${OWNER_NAME} has to merge by hand.`
 };
 /* A link that shouldn't exist (a mis-tapped "Yes, link them", the wrong parent picked): chosen in Edit, sent as a
@@ -279,6 +325,18 @@ function parentKindsHTML(id) {
   const masked = parentsOf(id).some(q => PC_ID.has(q + '>' + id) && !PC_KINDS.some(([v]) => v === G.pcSub.get(q + '>' + id)));
   return rows.length ? `<div class="label">${esc(P(id).first || 'Their')}'s parents ${infoBtn(INFO.parent)}</div><div class="row2">${rows.join('')}</div>` +
     (masked ? '<p class="hint">"Keep as is": while someone is living, whether a parent is by birth, adoption or fostering is theirs to share, so it isn\'t shown here.</p>' : '') : '';
+}
+/* In the edit form (2026-11-29, v1.36): each person the tree counts as a step-parent through a parent's marriage, with
+   "Not their step-parent" for when that guess is wrong. Ones the dates already rule out aren't listed. */
+const STEP_NO = 'no', STEP_YES = 'yes';
+function stepKindsHTML(id) {
+  const rows = stepByMarriage(id).filter(x => x.out !== 'dates').map(x => {
+    const e = NO_STEP.get(x.sp + '>' + id), base = e && !e.pending ? STEP_NO : STEP_YES, cur = x.out ? STEP_NO : STEP_YES;
+    return `<div class="field"><label for="fSp_${esc(x.sp)}">${esc(displayName(P(x.sp)))}</label><select id="fSp_${esc(x.sp)}" data-step="${esc(x.sp)}" data-was="${cur}" data-base="${base}">` +
+      `<option value="${STEP_YES}"${cur === STEP_YES ? ' selected' : ''}>${stepWord(x.sp)[0].toUpperCase() + stepWord(x.sp).slice(1)}</option>` +
+      `<option value="${STEP_NO}"${cur === STEP_NO ? ' selected' : ''}>Not their ${stepWord(x.sp)}</option></select></div>`;
+  });
+  return rows.length ? `<div class="label">Step-parents ${infoBtn(INFO.step)}</div><div class="row2">${rows.join('')}</div>` : '';
 }
 const nameRowHTML = (v = '') => `<div class="namerow"><input class="fOtherName" value="${esc(v)}" autocomplete="off" aria-label="Earlier last name"><button type="button" class="rm" aria-label="Remove this last name">×</button></div>`;
 function addNameRow(v = '', focus = true) {
@@ -512,7 +570,7 @@ function openEdit(id, restore, fromReview) {
   openPanel(`
     <div class="head"><div><h2>${b.placeholder ? 'Who was this?' : 'Edit ' + esc(p.first)}</h2><div class="sub">${sub}</div></div>
       <button class="x" id="pClose" aria-label="Close">${ICON.close}</button></div>
-    <form class="body form" id="editForm" novalidate>${fieldsHTML(p, lvNow, { edit: !own, noName: own || isNoName(p), self: id === STATE.viewer && isLiving(p) })}${own ? '' : parentKindsHTML(id) + partnerKindsHTML(id)}</form>
+    <form class="body form" id="editForm" novalidate>${fieldsHTML(p, lvNow, { edit: !own, noName: own || isNoName(p), self: id === STATE.viewer && isLiving(p) })}${own ? '' : parentKindsHTML(id) + stepKindsHTML(id) + partnerKindsHTML(id)}</form>
     <div class="foot"><button class="iconbtn" id="pBack">Cancel</button><button class="primary" id="pSave">Save</button></div>`);
   wireCommon();
   if (restore) fillForm(restore.fields);
@@ -568,6 +626,15 @@ function openEdit(id, restore, fromReview) {
       document.querySelectorAll('#editForm select[data-partner]').forEach(sel => {
         if (sel.value !== sel.dataset.was) changes.push(linkChange(PT_ID.get([id, sel.dataset.partner].sort().join('~')), sel.value, f.source));
       });
+      // Step-parents: undo their own unconfirmed note if they changed their mind, else send a new one.
+      document.querySelectorAll('#editForm select[data-step]').forEach(sel => {
+        if (sel.value === sel.dataset.was) return;
+        const e = NO_STEP.get(sel.dataset.step + '>' + id);
+        if (e && e.pending) earlier.push(e.id);
+        else if (e && e.removing) earlier.push(e.removing);
+        else if (sel.value === STEP_NO) changes.push({ kind: 'relationship', type: 'no_step', a: sel.dataset.step, b: id, source: f.source });
+        else if (e) changes.push({ kind: 'suggestion', target_id: e.id, field: 'remove', value: 'removed', source: f.source });
+      });
     } catch (err) { formError(err.message); return; }
     if (!changes.length && !earlier.length) { formError("Nothing has changed yet."); return; }
     formError(''); busy(true);
@@ -590,7 +657,7 @@ function openAdd(id, opts = {}) {
   const relWord = p ? (self ? 'You are ' : 'They are ') + esc(p.first || 'this person') + "'s" : '';
   const parents = p ? parentsOf(p.id) : [];
   // Step-parents of p: partners of p's parents who aren't p's parents.
-  const stepParents = p ? [...new Set(parents.flatMap(pp => partnersOf(pp).map(x => x.id)))].filter(sp => !parents.includes(sp) && !P(sp).placeholder) : [];
+  const stepParents = p ? [...new Set(parents.flatMap(pp => partnersOf(pp).map(x => x.id)))].filter(sp => !parents.includes(sp) && !P(sp).placeholder && !stepRuledOut(sp, p.id)) : [];
   openPanel(`
     <div class="head"><div><h2>${self ? 'Add yourself' : `Add someone to ${esc(p.placeholder ? 'this branch' : p.first + "'s branch")}`}</h2>
       <div class="sub">${done ? `${done} saved so far. Keep going, or tap Save on the last one.` : loose ? `Start with your name, then tell ${OWNER_NAME} how you're related. He'll put you in the right place.` : self ? 'Start with your name. You can add more later.' : 'Add who you know, including relatives who have died.'}</div></div>

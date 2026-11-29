@@ -20,7 +20,7 @@ Three views (2026-11-22), named in `meta.view`: `public` (anyone: living people'
 | action | body | notes |
 |---|---|---|
 | `tree` | `token`, `key?`, `visit?` | Same as GET, keeps the token out of the URL. With the admin key: the owner view. `visit` (`from`, `kind`, `browser`, `first`; since 2026-11-24) logs a page open to the Visits tab, never with the admin key |
-| `submit` | `token`, `display_name?`, `items[]` | Kinds: `person` (with `ref: "new:x"`), `relationship`, `suggestion` (on a person, a link, or since 2026-11-23 a photo's `caption`, `date_taken`, `place`, `kind`), `tag`, `claim`. Refs link items in one batch. All-or-nothing validation |
+| `submit` | `token`, `display_name?`, `items[]` | Kinds: `person` (with `ref: "new:x"`), `relationship` (`parent_child`, `partner`, or since v1.36 `no_step`: a was never b's step-parent; sent back on the tree's own `no_step` list, never in `relationships`), `suggestion` (on a person, a link, or since 2026-11-23 a photo's `caption`, `date_taken`, `place`, `kind`), `tag`, `claim`. Refs link items in one batch. All-or-nothing validation |
 | `upload_photo` | `token`, `image` (base64), `mime`, `kind?` (`photo`/`document`), `caption?`, `date_taken?`, `place?`, `source?`, `tags[]` | JPEG, PNG, WebP, GIF, HEIC/HEIF, TIFF or PDF, up to 10 MB. The page shrinks images it can read (1600px photos, 2400px documents) |
 | `own_thumb` | `token`, `id` | A preview of the caller's own pending photo |
 | `withdraw`, `own_edit` | `token`, … | A relative's own pending rows only; `own_edit` also fixes their own pending photo's details |

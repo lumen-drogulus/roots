@@ -168,6 +168,8 @@ function describe(it) {
       return { label: 'New person', what: esc(personName(r)), detail: esc(facts.join(' · ')) + (r.notes ? `<div class="story">${esc(r.notes)}</div>` : '') + warnBox(personWarnings(r)) + (dups ? `<div class="dupwarn">${dups}</div>` : ''), edit: true };
     }
     case 'relationship': {
+      if (r.type === 'no_step') return { label: 'Not a step-parent', what: `${esc(it.a_label)} was never ${esc(it.b_label)}'s step-parent`,
+        detail: `The tree counts a parent's partner as a step-parent. This says that guess is wrong here (gone before they were born, say). Approving takes away the step label; both people and the marriage stay.${r.source ? '<br>Source: ' + esc(r.source) : ''}` };
       const sub = r.subtype && r.subtype !== 'biological' && r.subtype !== 'unknown' ? ` (${r.subtype})` : '';
       const what = r.type === 'partner' ? `${esc(it.a_label)} and ${esc(it.b_label)}: partners${sub}` : `${esc(it.a_label)} is the parent of ${esc(it.b_label)}${sub}`;
       return { label: 'New link', what, detail: (r.source ? 'Source: ' + esc(r.source) : '') + warnBox(linkWarnings(r)) };
@@ -345,7 +347,8 @@ function showLinks(row, p) {
   const name = id => { const x = personById(id); return x ? personName(x) : '(missing)'; };
   const rels = ((TREE && TREE.Relationships) || []).filter(r => r.status === 'approved' && (r.person_a === p.id || r.person_b === p.id));
   const kind = r => r.subtype && !['biological', 'unknown', 'married', 'partner'].includes(r.subtype) ? ` (${r.subtype})` : '';
-  const text = r => r.type === 'partner' ? `Partners with ${name(r.person_a === p.id ? r.person_b : r.person_a)}${kind(r)}`
+  const text = r => r.type === 'no_step' ? (r.person_a === p.id ? `Never ${name(r.person_b)}'s step-parent` : `${name(r.person_a)} was never their step-parent`)
+    : r.type === 'partner' ? `Partners with ${name(r.person_a === p.id ? r.person_b : r.person_a)}${kind(r)}`
     : r.person_a === p.id ? `Parent of ${name(r.person_b)}${kind(r)}` : `Child of ${name(r.person_a)}${kind(r)}`;
   const box = document.createElement('div'); box.className = 'links';
   box.innerHTML = rels.length ? rels.map(r => `<div class="lrow" data-r="${esc(r.id)}"><span>${esc(text(r))}</span><button class="btn bad" data-a="rback">Take back</button></div>`).join('')
@@ -691,7 +694,7 @@ if (matchMedia('(hover: hover)').matches) {
  * is never cached; when it's newer, refresh this page's files once and reload. Never mid-form: a busy page waits
  * for its next check. One reload per version, so a slow CDN can't cause a loop. ---- */
 (function () {
-  const BUILD = '4a6ef06496';
+  const BUILD = '953f307524';
   let last = 0;
   async function check() {
     if (Date.now() - last < 60000) return;
