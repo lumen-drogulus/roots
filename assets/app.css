@@ -615,3 +615,5 @@ body.photomode .builtby { display: none; }
 /* Not their step-parent (v1.36): "Dan is your stepfather through Debby. Not right?" */
 .steprow .linkbtn { border: 0; background: none; color: var(--ink-soft, #4A564F); cursor: pointer; padding: 4px 2px; font: inherit; text-decoration: underline; text-underline-offset: 3px; }
 #stepAsk input { font-size: 16px; }
+/* the break where a line passes behind another: a fixed 7 px on screen at any zoom */
+.halo { fill: none; stroke-width: 7px; stroke-linecap: butt; }

@@ -136,7 +136,7 @@ $('#btnWhy').onclick = () => openIntro(0);
 /* =====================================================================
  * Loading, empty tree, refresh
  * ===================================================================== */
-function clearTree() { for (const r of live.values()) r.el.remove(); live.clear(); for (const r of liveEdges.values()) { r.el.remove(); } liveEdges.clear(); }
+function clearTree() { for (const r of live.values()) r.el.remove(); live.clear(); for (const r of liveEdges.values()) { r.el.remove(); } liveEdges.clear(); for (const h of liveHalos.values()) h.remove(); liveHalos.clear(); }
 function showEmpty() {
   const el = $('#empty');
   el.hidden = false;

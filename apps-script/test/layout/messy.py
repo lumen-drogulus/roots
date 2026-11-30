@@ -55,6 +55,10 @@ p("P1sib","Pip","Partner"); kids(["P1f","P1m"],["P1sib"]); p("P1sk","Poe","Partn
 # P2 has a child from another relationship (V's stepchild?) not V's
 p("P2o","Ola","Other"); pt("P2","P2o"); p("P2k","Pru","Other"); kids(["P2","P2o"],["P2k"])
 # step-parent of V's kid: P1 remarried? no. K2 lives with P2 & P2o: P2o is K2's step-parent.
+# three parents (2026-11-29, Jerry Leon's shape): step-grandpa Hank also linked straight to mom and her sister as step
+pc("GB3","B","step"); pc("GB3","Au1","step")
+# dad's mother has a daughter by no one recorded (Ann and Laura's shape): her line starts at grandma, past the couple
+p("HA1","Hedy","Viewer"); kids(["GA2"],["HA1"])
 # a placeholder link: unknown grandparent between GGA1-line and someone
 p("X","","","unknown","true"); p("GGU","Ulf","Old","deceased"); kids(["GGGA1"],["X"]); kids(["X"],["GGU"])  # great-grand-uncle via unknown
 json.dump({"People":P,"Relationships":R},open("/tmp/roots_messy.json","w"))

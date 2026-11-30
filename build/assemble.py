@@ -428,6 +428,178 @@ engine = rep(engine, "  if (path === 'UP') return w('Stepfather', 'Stepmother', 
   "  if (path === 'UP' && ptSub(chain[0], id) !== 'former') { const ps = ptSub(chain[0], id); return (P(chain[0]).first || 'Unknown') + \"'s \" + (ps === 'divorced' ? w('ex-husband', 'ex-wife', 'former spouse') : w('husband', 'wife', 'partner')); }\n")
 engine = rep(engine, "  if (path === 'UPD' && !siblingsOf(v).some(x => x.id === id))", "  if (path === 'UPD' && ptSub(chain[0], chain[1]) !== 'former' && !stepRuledOut(chain[1], v) && !siblingsOf(v).some(x => x.id === id))")
 engine = rep(engine, "  if (path === 'PD') return w('Stepson', 'Stepdaughter', 'Stepchild');", "  if (path === 'PD' && ptSub(v, chain[0]) !== 'former' && !stepRuledOut(v, id)) return w('Stepson', 'Stepdaughter', 'Stepchild');")
+# ---- Three parents (2026-11-29, v1.37). Chris's step links put Jerry Leon beside John and Beverly as a third parent of
+# Debby, Barbara and Rhonda. The pedigree only knew how to place one or two parents, so with three it placed none:
+# John, Beverly and everyone above them vanished from Jonny's tree. The tree now shows at most two parents (birth first,
+# then adoptive or foster, a step link last). The step link stays on record and on the card ("Stepfather"), and the
+# step-parent sits beside the parent he married, like any step-parent. Jonny, 2026-11-29: the links are true, keep them.
+engine = rep(engine, "const pcKind = (a, b) =>",
+  "const treeParents = id => { const ps = parentsOf(id); if (ps.length <= 2) return ps; const rank = p => pcKind(p, id) === 'step' ? 2 : pcKind(p, id) ? 1 : 0; return [...ps].sort((a, b) => rank(a) - rank(b)).slice(0, 2); };\nconst pcKind = (a, b) =>")
+# A third, step parent doesn't make siblings: Jerry Leon's own children are Debby's step-siblings, not half-siblings.
+engine = rep(engine, """  const mine = parentsOf(id), out = new Map();
+  mine.forEach(par => childrenOf(par).forEach(c => { if (c !== id) out.set(c, (out.get(c) || 0) + 1); }));
+  return [...out].map(([sid, shared]) => ({ id: sid, half: shared < mine.length || parentsOf(sid).length !== shared }));""",
+  """  const mine = treeParents(id), out = new Map();
+  mine.forEach(par => childrenOf(par).forEach(c => { if (c !== id && treeParents(c).includes(par)) out.set(c, (out.get(c) || 0) + 1); }));
+  return [...out].map(([sid, shared]) => ({ id: sid, half: shared < mine.length || treeParents(sid).length !== shared }));""")
+# A step link anywhere up or down a straight line makes the word step: Jerry Leon is Jonny's step-grandfather.
+engine = rep(engine, "  if (/^U+$/.test(path)) {",
+  """  if (/^[U]{2,}$|^[D]{2,}$/.test(path)) {
+    let a = v; const viaStep = chain.some((b, i) => { const s = path[i] === 'U' ? pcKind(b, a) === 'step' : pcKind(a, b) === 'step'; a = b; return s; });
+    if (viaStep) { const n = path.length, up = path[0] === 'U'; return 'Step-' + 'great-'.repeat(n - 2) + (up ? w('grandfather', 'grandmother', 'grandparent') : w('grandson', 'granddaughter', 'grandchild')); }
+  }
+  if (/^U+$/.test(path)) {""")
+engine = rep(engine, "    const pars = parentsOf(n.id).filter(p => placed.has(p));", "    const pars = treeParents(n.id).filter(p => placed.has(p));")
+engine = rep(engine, "childrenOf(id).some(c => parentsOf(c).includes(pt.id) && isOnLine(c))", "childrenOf(id).some(c => treeParents(c).includes(pt.id) && isOnLine(c))")
+
+# ---- Fewest crossings (Jonny, 2026-11-29). Two layout rules, then each family gets its own rail (below). ----
+# 1. A parent with children by someone else sits on the outer side of the couple, where those children are drawn, so
+#    their line never reaches past the couple's (Anna's daughters Ann and Laura, by her second husband).
+# 2. An ancestor's brothers and sisters: full ones nearest, then half ones grouped by their own parents (Chris, Beverly
+#    and Jerry Leon's son, after Debby's full brothers and sisters, not between them).
+engine = rep(engine, """    const pars = parentsOf(id);
+    if (pars.length && opened) {
+      const ordered = [...pars].sort((a, b) => (P(a).sex === 'female') - (P(b).sex === 'female'));""",
+  """    const pars = treeParents(id);
+    if (pars.length && opened) {
+      const ordered = [...pars].sort((a, b) => (P(a).sex === 'female') - (P(b).sex === 'female'));
+      if (depth > 0 && ordered.length === 2) {
+        const other = pp => siblingsOf(id).filter(s => s.half && treeParents(s.id).includes(pp)).length + partnersOf(pp).filter(x => !ordered.includes(x.id)).length;
+        const [a, b] = ordered;
+        if (side === 'left' ? other(b) > other(a) : other(a) > other(b)) ordered.reverse();
+      }""")
+engine = rep(engine, "      const sibs = siblingsOf(id).map(s => s.id);",
+  "      const sibKey = s => s.half ? '1' + [...treeParents(s.id)].sort().join('+') : '0';\n      const sibs = siblingsOf(id).map((s, i) => [sibKey(s), i, s.id]).sort((a, b) => a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : a[1] - b[1]).map(x => x[2]);")
+
+# ---- One rail per couple (Jonny, 2026-11-29). Each family's children hang from their own rail between the rows, with
+# rounded corners. Where two families share a gap, their rails sit at different heights, in the order that crosses
+# least, so no two families ever share a stretch of line. Where lines must cross, the one behind breaks (a halo in the
+# background colour under each family), so each line can be followed to its own couple.
+engine = rep(engine, "  // which opened groups hang from which card, so each can be folded again",
+  """  {
+    const fams = new Map();
+    for (const e of edges) {
+      if (e.kind !== 'pc') continue;
+      const c = nodes.get(e.child), ps = e.parents.map(x => nodes.get(x));
+      if (!c || ps.some(x => !x)) continue;
+      const key = e.parents.join('+') + '@' + c.g;
+      if (!fams.has(key)) fams.set(key, { key, rx: ps.reduce((s, p) => s + p.x, 0) / ps.length, pg: ps[0].g, cg: c.g, kids: [] });
+      fams.get(key).kids.push(c.x); e.fam = key;
+    }
+    const gaps = new Map();
+    for (const f of fams.values()) { f.lo = Math.min(f.rx, ...f.kids); f.hi = Math.max(f.rx, ...f.kids); const k = f.cg + '|' + f.pg; if (!gaps.has(k)) gaps.set(k, []); gaps.get(k).push(f); }
+    const inside = (x, f) => x > f.lo + 1 && x < f.hi - 1;
+    // order[0] is the rail nearest the children: its trunk rises past every rail below it, their drops past it
+    const cross = order => { let n = 0; order.forEach((u, i) => order.slice(i + 1).forEach(l => { if (inside(u.rx, l)) n++; l.kids.forEach(k => { if (inside(k, u)) n++; }); })); return n; };
+    const perms = a => a.length < 2 ? [a] : a.flatMap((x, i) => perms([...a.slice(0, i), ...a.slice(i + 1)]).map(r => [x, ...r]));
+    let crossings = 0, naive = 0;
+    for (const list of gaps.values()) {
+      list.sort((a, b) => a.lo - b.lo);
+      const clusters = [];
+      let hi = -Infinity;
+      for (const f of list) {
+        if (clusters.length && f.lo < hi - 1) { clusters[clusters.length - 1].push(f); hi = Math.max(hi, f.hi); }
+        else { clusters.push([f]); hi = f.hi; }
+      }
+      for (const cl of clusters) {
+        let best = cl, bestN = cross(cl);
+        naive += cl.length > 1 ? cl.length - 1 + bestN : 0;   // one shared rail: every extra family merges into it
+        if (cl.length > 1 && cl.length <= 6) for (const o of perms(cl)) { const n = cross(o); if (n < bestN) { bestN = n; best = o; } }
+        else if (cl.length > 6) { best = [...cl].sort((a, b) => (a.hi - a.lo) - (b.hi - b.lo)); bestN = Math.min(bestN, cross(best)); }
+        crossings += bestN;
+        best.forEach((f, i) => { f.lane = i; f.lanes = best.length; });
+      }
+    }
+    for (const e of edges) if (e.fam) { const f = fams.get(e.fam); e.lane = f.lane; e.lanes = f.lanes; }
+    nodes.crossings = crossings; nodes.merged = naive;
+  }
+  // which opened groups hang from which card, so each can be folded again""")
+engine = rep(engine, """    const my = (y1 + y2) / 2;
+    d = `M${x1} ${y1} C${x1} ${my} ${x2} ${my} ${x2} ${y2}`;""",
+  """    // every family in a gap measures its rail from the same middle line (between the card edges), so two rails sit a
+    // full step apart whether they start at a couple's rings or at one parent's card
+    const cardEdge = ay + (down ? 1 : -1) * halfH(e.parents[0]);
+    // The ground line runs through the gap under the centered person's row: rails there sit in the soil, below it,
+    // so none of them reads as the ground line itself.
+    let lo = Math.min(cardEdge, childEdgeY), hi = Math.max(cardEdge, childEdgeY);
+    const gy = FH / 2 + 26;
+    if (STATE.rootsBelow && gy > lo && gy < hi) { if (hi - gy >= gy - lo) lo = gy + 8; else hi = gy - 8; }
+    const k = e.lanes || 1, li = e.lane || 0, span = hi - lo;
+    const step = k > 1 ? Math.max(0, Math.min(18, (span - 16) / (k - 1))) : 0, toChild = Math.sign(childEdgeY - cardEdge) || -1;
+    const my = (lo + hi) / 2 + toChild * ((k - 1) / 2 - li) * step;
+    let pts = [[ax, parentEdgeY], [ax, my], [c.x, my], [c.x, childEdgeY]];
+    if (!fromParent) pts = pts.reverse();
+    d = railPath(pts);
+    r.railY = my;""")
+keyjs = rep(keyjs, "${row(keyLine('M46 3 C46 16 46 18 46 31'), 'Parent to child'", "${row(keyLine('M24 3 L24 11 Q24 17 30 17 L62 17 Q68 17 68 23 L68 31'), 'Parent to child'")
+keyjs = rep(keyjs, "${row(keyLine('M46 31 C46 18 46 16 46 3', { color: '#A9822F' }), 'Your roots'", "${row(keyLine('M24 31 L24 23 Q24 17 30 17 L62 17 Q68 17 68 11 L68 3', { color: '#A9822F' }), 'Your roots'")
+engine = rep(engine, "function drawRingMark(r, x, y, sub) {",
+  """function railPath([a, b, c, d]) {
+  const dx = c[0] - b[0];
+  if (Math.abs(dx) < 1) return `M${a[0]} ${a[1]} L${d[0]} ${d[1]}`;
+  const r = Math.max(0, Math.min(12, Math.abs(dx) / 2, Math.abs(b[1] - a[1]), Math.abs(d[1] - c[1])));
+  const sx = Math.sign(dx), s1 = Math.sign(b[1] - a[1]) || 1, s2 = Math.sign(d[1] - c[1]) || 1;
+  return `M${a[0]} ${a[1]} L${b[0]} ${b[1] - s1 * r} Q${b[0]} ${b[1]} ${b[0] + sx * r} ${b[1]} L${c[0] - sx * r} ${c[1]} Q${c[0]} ${c[1]} ${c[0]} ${c[1] + s2 * r} L${d[0]} ${d[1]}`;
+}
+// The break where a line passes behind another: each family's lines get a halo in the colour behind them, drawn just
+// under that family, so a family drawn later cuts a clean gap in an earlier one where they cross.
+const liveHalos = new Map();
+function haloColour(y) {
+  const g = FH / 2 + 26;
+  if (!STATE.rootsBelow || y <= g) return '#D2D9CD';
+  const a = 0.09 * Math.max(0, 1 - (y - g) / 900), mix = (p, q) => Math.round(p * (1 - a) + q * a);
+  return `rgb(${mix(0xD2, 0x6B)}, ${mix(0xD9, 0x55)}, ${mix(0xCD, 0x24)})`;
+}
+function drawHalos() {
+  const fam = new Map();
+  for (const r of liveEdges.values()) if (r.data && r.data.kind === 'pc' && r.data.fam) { if (!fam.has(r.data.fam)) fam.set(r.data.fam, []); fam.get(r.data.fam).push(r); }
+  for (const [key, h] of liveHalos) if (!fam.has(key)) { h.remove(); liveHalos.delete(key); }
+  for (const [key, rs] of fam) {
+    const h = liveHalos.get(key); if (!h) continue;
+    h.setAttribute('d', rs.map(r => r.el.getAttribute('d') || '').join(' '));
+    h.style.stroke = haloColour(rs[0].railY || 0);
+    h.style.opacity = Math.min(...rs.map(r => r.grow));
+  }
+}
+function orderEdges(L) {
+  // families nearest the parents first, so the rail nearer the children is drawn on top; partner lines, rings and
+  // bud stems over all of them
+  const fams = [...new Set(L.edges.filter(e => e.kind === 'pc' && e.fam).map(e => e.fam))];
+  const laneOf = k => (L.edges.find(e => e.fam === k) || {}).lane || 0;
+  fams.sort((a, b) => laneOf(b) - laneOf(a));
+  for (const k of fams) {
+    let h = liveHalos.get(k);
+    if (!h) { h = document.createElementNS(SVGNS, 'path'); h.setAttribute('class', 'halo'); h.setAttribute('vector-effect', 'non-scaling-stroke'); liveHalos.set(k, h); }
+    edgeG.appendChild(h);
+    for (const e of L.edges) if (e.fam === k) { const r = liveEdges.get(e.id); if (r) edgeG.appendChild(r.el); }
+  }
+  for (const e of L.edges) if (e.kind !== 'pc') { const r = liveEdges.get(e.id); if (r) { edgeG.appendChild(r.el); if (r.deco) edgeG.appendChild(r.deco); } }
+}
+function drawRingMark(r, x, y, sub) {""")
+engine = rep(engine, "  drawRings(focusT);\n  drawGround();", "  orderEdges(L);\n  drawRings(focusT);\n  drawGround();")
+engine = rep(engine, "    drawEdge(r);\n    if (r.leaving && et >= 1) { r.el.remove(); liveEdges.delete(id); }\n  }",
+  "    drawEdge(r);\n    if (r.leaving && et >= 1) { r.el.remove(); liveEdges.delete(id); }\n  }\n  drawHalos();")
+keyjs = rep(keyjs, "      ${row(keyLine('M24 31 L24 23 Q24 17 30 17 L62 17 Q68 17 68 11 L68 3', { color: '#A9822F' }),",
+  "      ${row(`<svg viewBox=\"0 0 92 34\" aria-hidden=\"true\"><path d=\"M10 17 H82\" fill=\"none\" stroke=\"#1D2B24\" stroke-width=\"2.2\" stroke-linecap=\"round\"/><path d=\"M46 2 V32\" fill=\"none\" stroke=\"#D2D9CD\" stroke-width=\"8\"/><path d=\"M46 3 V31\" fill=\"none\" stroke=\"#1D2B24\" stroke-width=\"2.2\" stroke-linecap=\"round\"/></svg>`, 'Lines crossing', 'Each family hangs from its own line. Where one passes another, the line behind breaks, so you can follow each to its own couple.')}\n      ${row(keyLine('M24 31 L24 23 Q24 17 30 17 L62 17 Q68 17 68 11 L68 3', { color: '#A9822F' }),")
+
+# An in-law's parent who is already drawn (Cy's mother Ann, drawn as Bea's sister) stays put, and their partner goes
+# beside them, not with the in-law: before, the second placement moved Ann or split the couple across the tree (seen by
+# the layout audit once the new shapes made it visit a great-uncle's view, 2026-11-29).
+engine = rep(engine, "    const sibIds = siblingsOf(pid).map(s => s.id);", "    const sibIds = siblingsOf(pid).map(s => s.id).filter(x => !nodes.has(x));")
+engine = rep(engine, """    const pars = parentsOf(pid);
+    const center = sibIds.length ? (n.x + sx - dir * (CW + GAP)) / 2 : n.x;
+    pars.forEach((par, i) => block.push(""", """    const pars = treeParents(pid).filter(x => !nodes.has(x));
+    const mate = treeParents(pid).find(x => nodes.has(x) && nodes.get(x).g === n.g + 1);
+    const center = sibIds.length ? (n.x + sx - dir * (CW + GAP)) / 2 : n.x;
+    // Beside them if there's room; if not, left off this screen (a "+1" on the card leads there) rather than drawn
+    // apart from their partner with strangers between.
+    if (mate && pars.length) {
+      const m = nodes.get(mate), md = m.x < 0 ? -1 : 1;
+      for (const sd of [md, -md]) { const cand = pars.map((par, i) => ({ id: par, x: m.x + sd * (i + 1) * (CW + CG), y: m.y, g: m.g, kind: 'person', inlaw: pid, partnerOf: mate })); if (fits(cand)) { placeBlock(cand, sd); break; } }
+      pars.length = 0;
+    }
+    pars.forEach((par, i) => block.push(""")
+
 ui = open('build/app-ui.js').read()
 assert "STATE.all" not in ui
 ui = ui.replace("changes = Object.keys(now).filter(k => now[k] !== was[k] && !(k === 'living' && now[k] === 'unknown' && was[k] !== 'unknown' && false))", "changes = Object.keys(now).filter(k => now[k] !== was[k])")

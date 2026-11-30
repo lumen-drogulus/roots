@@ -21,8 +21,9 @@ FAMILIES = [  # (name, generator args, seed file, owner)
 JS = """async () => {
   const people = [...G.people.keys()];
   const ns = id => (P(id).first || '?') + ' ' + (P(id).last || '');
-  const res = { overlaps: new Set(), apart: new Set(), errors: [] };
+  const res = { overlaps: new Set(), apart: new Set(), errors: [], cross: 0, merged: 0, layouts: 0 };
   function check(L, c) {
+    res.cross += L.nodes.crossings || 0; res.merged += L.nodes.merged || 0; res.layouts++;
     const v = [...L.nodes.values()].filter(n => n.kind === 'person' || n.kind === 'bud');
     const w = n => n.kind === 'bud' ? BUDW : (n.id === c ? FW : CW);
     for (let i = 0; i < v.length; i++) for (let j = i + 1; j < v.length; j++) {
@@ -74,7 +75,7 @@ JS = """async () => {
   const unreached = people.filter(x => !reached.has(x) && !P(x).placeholder).map(ns);
   return { people: people.length, reached: reached.size, unreached, centersVisited: seen.size, overlaps: [...res.overlaps].slice(0, 12), overlapCount: res.overlaps.size, apart: [...res.apart].slice(0, 12), apartCount: res.apart.size, famMiss: famMiss.slice(0, 10), famMissCount: famMiss.length,
     ladder: ladder.slice(0, 10), ladderCount: ladder.length, webMiss: webMiss.slice(0, 10), webMissCount: webMiss.length, webMore: webMore.slice(0, 10), webMoreCount: webMore.length,
-    webApartS: [...webApart].slice(0, 14), webApart: webApart.size, webMs: Math.round(webMs) };
+    webApartS: [...webApart].slice(0, 14), webApart: webApart.size, webMs: Math.round(webMs), cross: res.cross, merged: res.merged, layouts: res.layouts };
 }"""
 
 def up(port, tries=40):
@@ -106,6 +107,7 @@ async def run():
                           f"unreachable {len(r['unreached'])}, overlaps {r['overlapCount']}, split couples {r['apartCount']}, missing close family {r['famMissCount']}, page errors {len(errs)}")
                     print(f"       levels: dropped going up {r['ladderCount']}; plus in-laws: missing {r['webMissCount']}, +N left {r['webMoreCount']}, "
                           f"split couples {r['webApart']} (allowed there), slowest layout {r['webMs']} ms")
+                    print(f"       lines: {r['cross']} crossings over {r['layouts']} layouts (one rail per couple; a shared rail would have merged {r['merged']})")
                     if os.environ.get('WEBDEBUG'): [print('        web', x) for x in r['webApartS']]
                     for k in ('unreached', 'overlaps', 'apart', 'famMiss', 'ladder', 'webMiss', 'webMore'):
                         for x in r[k][:5]: print('       ', k, x)
