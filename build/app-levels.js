@@ -12,6 +12,7 @@ const LEVEL_INFO = [
   `**Open buds:** every bud on the screen, opened.`,
   `**All relatives:** also everyone who shares an ancestor with the person in the middle, however distant, and their partners and children.`,
   `**Plus in-laws:** everyone connected, in-laws' families included, all the way out. Big and busy. Your next visit starts back at Close family.`,
+  `**A whole family, as a list:** pick a grandparent or anyone with children and see everyone who came from them, one household inside another, in a list you scroll. Easiest on a phone.`,
   `A card with a dark **+3** has family this choice leaves out. Tap the number to put that person in the middle.`
 ].join('\n');
 STATE.level = Math.max(0, Math.min(2, parseInt(store.get('roots_level'), 10) || 0));
