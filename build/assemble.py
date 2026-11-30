@@ -600,6 +600,61 @@ engine = rep(engine, """    const pars = parentsOf(pid);
     }
     pars.forEach((par, i) => block.push(""")
 
+# ---- Plus in-laws keeps couples together (Jonny, 2026-11-29, v1.38). In the web, a partner or a missing parent was
+# pushed past whoever already sat beside the person, so Caesar landed two cards from Kayla with Jonny's half-brother
+# Michael between them, and their daughter Sharon's line dropped from the rings straight into Michael's card: he read
+# as her father. Now a partner goes right beside them, on either side; if both sides are taken, everything beyond
+# that side of the row slides out one card to make room, unless that would split another couple.
+engine = rep(engine, """    const put = (list, dir) => { const blk = list.filter(b => !nodes.has(b.id)); if (!blk.length) return; placeBlock(blk, dir); blk.forEach(b => queue.push(nodes.get(b.id))); };""",
+  """    const put = (list, dir) => { const blk = list.filter(b => !nodes.has(b.id)); if (!blk.length) return; placeBlock(blk, dir); blk.forEach(b => queue.push(nodes.get(b.id))); };
+    const besideOrMakeRoom = (m, ids, d, extra) => {
+      ids = ids.filter(id => !nodes.has(id)); if (!ids.length) return;
+      const reach = wOf(m.id) / 2 + CG + CW / 2;
+      const mk = sd => ids.map((id, i) => ({ id, x: m.x + sd * (reach + i * (CW + CG)), y: m.y, g: m.g, kind: 'person', ...extra }));
+      for (const sd of [d, -d]) { const c = mk(sd); if (fits(c)) return put(c, sd); }
+      for (const sd of [d, -d]) {
+        const edge = m.x + sd * wOf(m.id) / 2, beyond = x => sd > 0 ? x > edge : x < edge;
+        const row = [...nodes.values()].filter(o => o.g === m.g);
+        const splits = row.some(o => o.kind === 'person' && beyond(o.x) && partnersOf(o.id).some(pt => { const q = nodes.get(pt.id); return q && q.g === m.g && !beyond(q.x); }));
+        if (splits) continue;
+        const by = ids.length * (CW + CG);
+        row.forEach(o => { if (beyond(o.x)) o.x += sd * by; });
+        rows.set(m.g, (rows.get(m.g) || []).map(([a, b]) => (sd > 0 ? a > edge : b < edge) ? [a + sd * by, b + sd * by] : [a, b]));
+        return put(mk(sd), sd);
+      }
+      put(mk(d), d);
+    };""")
+engine = rep(engine, """        const m = nodes.get(mate), md = m.x <= n.x ? 1 : -1;
+        let px = m.x; put(pars.map(id => { px += md * (CW + CG); return { id, x: px, y: m.y, g: m.g, kind: 'person', partnerOf: mate }; }), md);""",
+  """        const m = nodes.get(mate), md = m.x <= n.x ? 1 : -1;
+        besideOrMakeRoom(m, pars, md, { partnerOf: mate });""")
+engine = rep(engine, """      if (pts.length) { let px = n.x; put(pts.map(id => { px += dir * (CW + CG); return { id, x: px, y: genY(n.g), g: n.g, kind: 'person', partnerOf: n.id }; }), dir); }""",
+  """      // one at a time, so a second partner takes the other side rather than standing past the first
+      pts.forEach(id => besideOrMakeRoom(n, [id], dir, { partnerOf: n.id }));""")
+
+# The web brings in missing parents through treeParents too, so a third, step parent comes in as the partner of the
+# parent he married (Jerry Leon beside Beverly), not as a third parent in a row where John ends up between them.
+engine = rep(engine, "      const pars = fresh(parentsOf(n.id));", "      const pars = fresh(treeParents(n.id));")
+engine = rep(engine, "      const mate = parentsOf(n.id).find(pp => nodes.has(pp)", "      const mate = treeParents(n.id).find(pp => nodes.has(pp)")
+
+# An ancestor's other marriages all sit on their outer side; the one with children nearest, so that couple's line
+# never runs behind another spouse's card (Dan, Lainie and Debby, seen from DJ: Danielle's line ran through Debby).
+engine = rep(engine, "treeParents(c).includes(pt.id) && isOnLine(c))).map(pt => pt.id);",
+  "treeParents(c).includes(pt.id) && isOnLine(c))).map(pt => pt.id).map((x, i) => [x, i]).sort((a, b) => childrenOf(id).filter(c => treeParents(c).includes(b[0])).length - childrenOf(id).filter(c => treeParents(c).includes(a[0])).length || a[1] - b[1]).map(x => x[0]);")
+
+# A lone parent (the only parent on record) has both sides free, so with two other marriages one spouse goes on each
+# side. Both on one side put the first between him and the second, and the second marriage's line ran behind her
+# (Dan, Lainie and Debby, seen from DJ).
+engine = rep(engine, "  function pedExtents(id, depth, side) {", "  function pedExtents(id, depth, side, lone) {")
+engine = rep(engine, "pedExtents(pid, depth + 1, ordered.length === 2 ? (i === 0 ? 'left' : 'right') : side));",
+  "pedExtents(pid, depth + 1, ordered.length === 2 ? (i === 0 ? 'left' : 'right') : side, ordered.length === 1));")
+engine = rep(engine, "      t.extras.push(...sibExtras);\n",
+  "      t.extras.push(...sibExtras);\n      if (lone) { const pe = t.extras.filter(e => e.partnerOf === id && !e.bud); if (pe.length > 1) { t.opp = [pe[0]]; t.extras = t.extras.filter(e => e !== pe[0]); } }\n")
+engine = rep(engine, "    t.selfL = half + (side === 'left' ? extraW : 0);\n    t.selfR = half + (side !== 'left' ? extraW : 0);",
+  "    const oppW = (t.opp || []).length * (CW + CG);\n    t.selfL = half + (side === 'left' ? extraW : oppW);\n    t.selfR = half + (side !== 'left' ? extraW : oppW);")
+engine = rep(engine, "    if (t.bud) addBud(t.bud.key, t.bud.label, t.bud.count, x, g + 1, t.id);",
+  "    if (t.opp) { let o = (t.id === F ? FW : CW) / 2 + CG; for (const e of t.opp) { addNode(e.id, t.side === 'left' ? x + o + CW / 2 : x - o - CW / 2, g, { extraOf: t.id, partnerOf: e.partnerOf }); o += CW + GAP; } }\n    if (t.bud) addBud(t.bud.key, t.bud.label, t.bud.count, x, g + 1, t.id);")
+
 ui = open('build/app-ui.js').read()
 assert "STATE.all" not in ui
 ui = ui.replace("changes = Object.keys(now).filter(k => now[k] !== was[k] && !(k === 'living' && now[k] === 'unknown' && was[k] !== 'unknown' && false))", "changes = Object.keys(now).filter(k => now[k] !== was[k])")

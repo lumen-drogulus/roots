@@ -101,12 +101,15 @@ async def run():
                     errs = []; pg.on('pageerror', lambda e: errs.append(str(e)))
                     await pg.goto(f'http://localhost:{SITE}/index.html?nointro&api=http://localhost:{port}'); await pg.wait_for_timeout(3000)
                     r = await pg.evaluate(JS); await pg.close()
-                    probs = len(r['unreached']) + r['overlapCount'] + r['apartCount'] + r['famMissCount'] + r['ladderCount'] + r['webMissCount'] + r['webMoreCount'] + len(errs)
+                    # Plus in-laws: a couple may still be split where both sides are taken and making room would split another
+                    # couple. v1.38 got that to 0 on the random families and 5 on the messy one; more than that is a regression.
+                    webLimit = 5 if name.startswith('messy') else 0
+                    probs = len(r['unreached']) + r['overlapCount'] + r['apartCount'] + r['famMissCount'] + r['ladderCount'] + r['webMissCount'] + r['webMoreCount'] + len(errs) + max(0, r['webApart'] - webLimit)
                     bad += probs
                     print(f"{'ok  ' if not probs else 'FAIL'} {name}: {r['people']} people, {r['centersVisited']} centers checked, "
                           f"unreachable {len(r['unreached'])}, overlaps {r['overlapCount']}, split couples {r['apartCount']}, missing close family {r['famMissCount']}, page errors {len(errs)}")
                     print(f"       levels: dropped going up {r['ladderCount']}; plus in-laws: missing {r['webMissCount']}, +N left {r['webMoreCount']}, "
-                          f"split couples {r['webApart']} (allowed there), slowest layout {r['webMs']} ms")
+                          f"split couples {r['webApart']} (up to {webLimit} allowed), slowest layout {r['webMs']} ms")
                     print(f"       lines: {r['cross']} crossings over {r['layouts']} layouts (one rail per couple; a shared rail would have merged {r['merged']})")
                     if os.environ.get('WEBDEBUG'): [print('        web', x) for x in r['webApartS']]
                     for k in ('unreached', 'overlaps', 'apart', 'famMiss', 'ladder', 'webMiss', 'webMore'):

@@ -429,7 +429,7 @@ function layout() {
     const inner = side === 'left' ? sd.right : sd.left, outer = side === 'left' ? sd.left : sd.right;
     return [...[...inner].reverse().map(pt => ({ id: pt, partnerOf: s, inner: true })), { id: s, coupleGap: inner.length > 0 }, ...outer.map(pt => ({ id: pt, partnerOf: s }))];
   }
-  function pedExtents(id, depth, side) {
+  function pedExtents(id, depth, side, lone) {
     const t = { id, depth, side, parents: [], extras: [], bud: null };
     const opened = depth < MAX_UP || isOpen('up:' + id);
     const pars = treeParents(id);
@@ -440,21 +440,23 @@ function layout() {
         const [a, b] = ordered;
         if (side === 'left' ? other(b) > other(a) : other(a) > other(b)) ordered.reverse();
       }
-      t.parents = ordered.map((pid, i) => pedExtents(pid, depth + 1, ordered.length === 2 ? (i === 0 ? 'left' : 'right') : side));
+      t.parents = ordered.map((pid, i) => pedExtents(pid, depth + 1, ordered.length === 2 ? (i === 0 ? 'left' : 'right') : side, ordered.length === 1));
     } else if (pars.length) t.bud = { key: 'up:' + id, label: 'Earlier generations', count: countAncestors(id) };
     if (depth > 0) {
       const sibKey = s => s.half ? '1' + [...treeParents(s.id)].sort().join('+') : '0';
       const sibs = siblingsOf(id).map((s, i) => [sibKey(s), i, s.id]).sort((a, b) => a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : a[1] - b[1]).map(x => x[2]);
-      const others = partnersOf(id).filter(pt => !childrenOf(id).some(c => treeParents(c).includes(pt.id) && isOnLine(c))).map(pt => pt.id);
+      const others = partnersOf(id).filter(pt => !childrenOf(id).some(c => treeParents(c).includes(pt.id) && isOnLine(c))).map(pt => pt.id).map((x, i) => [x, i]).sort((a, b) => childrenOf(id).filter(c => treeParents(c).includes(b[0])).length - childrenOf(id).filter(c => treeParents(c).includes(a[0])).length || a[1] - b[1]).map(x => x[0]);
       const sibExtras = [];
       if (sibs.length) { if (isOpen('sib:' + id)) sibExtras.push(...sibs.flatMap(s => withPartners(s, side))); else sibExtras.push({ bud: { key: 'sib:' + id, label: sibs.length === 1 ? '1 sibling' : sibs.length + ' siblings', count: '' } }); }
       if (others.length) { if (depth === 1 || isOpen('op:' + id)) t.extras.push(...others.map(s => ({ id: s, partnerOf: id }))); else t.extras.push({ bud: { key: 'op:' + id, label: others.length === 1 ? 'Another marriage' : others.length + ' marriages', count: '' } }); }
       t.extras.push(...sibExtras);
+      if (lone) { const pe = t.extras.filter(e => e.partnerOf === id && !e.bud); if (pe.length > 1) { t.opp = [pe[0]]; t.extras = t.extras.filter(e => e !== pe[0]); } }
     }
     const extraW = t.extras.reduce((s, e) => s + (e.bud ? BUDW : CW) + GAP + ((e.partnerOf && !e.inner) || e.coupleGap ? CG - GAP : 0), 0);
     const half = (id === F ? FW : CW) / 2;
-    t.selfL = half + (side === 'left' ? extraW : 0);
-    t.selfR = half + (side !== 'left' ? extraW : 0);
+    const oppW = (t.opp || []).length * (CW + CG);
+    t.selfL = half + (side === 'left' ? extraW : oppW);
+    t.selfR = half + (side !== 'left' ? extraW : oppW);
     t.L = t.selfL; t.R = t.selfR;
     if (t.parents.length === 2) {
       const [a, b] = t.parents, H = (CW + CG) / 2;
@@ -477,6 +479,7 @@ function layout() {
       else addNode(e.id, ex, g, { extraOf: t.id, partnerOf: e.partnerOf });
       off += w + GAP;
     }
+    if (t.opp) { let o = (t.id === F ? FW : CW) / 2 + CG; for (const e of t.opp) { addNode(e.id, t.side === 'left' ? x + o + CW / 2 : x - o - CW / 2, g, { extraOf: t.id, partnerOf: e.partnerOf }); o += CW + GAP; } }
     if (t.bud) addBud(t.bud.key, t.bud.label, t.bud.count, x, g + 1, t.id);
     if (t.parents.length === 2) { occupy(g + 1, x - t.da, x + t.db); pedPlace(t.parents[0], x - t.da, g + 1); pedPlace(t.parents[1], x + t.db, g + 1); }
     else if (t.parents.length === 1) pedPlace(t.parents[0], x, g + 1);
@@ -675,17 +678,35 @@ function layout() {
     const queue = [...nodes.values()].filter(n => n.kind === 'person').sort((a, b) => Math.abs(a.g) - Math.abs(b.g) || Math.abs(a.x) - Math.abs(b.x));
     const fresh = ids => [...new Set(ids)].filter(x => !nodes.has(x) && G.people.has(x));
     const put = (list, dir) => { const blk = list.filter(b => !nodes.has(b.id)); if (!blk.length) return; placeBlock(blk, dir); blk.forEach(b => queue.push(nodes.get(b.id))); };
+    const besideOrMakeRoom = (m, ids, d, extra) => {
+      ids = ids.filter(id => !nodes.has(id)); if (!ids.length) return;
+      const reach = wOf(m.id) / 2 + CG + CW / 2;
+      const mk = sd => ids.map((id, i) => ({ id, x: m.x + sd * (reach + i * (CW + CG)), y: m.y, g: m.g, kind: 'person', ...extra }));
+      for (const sd of [d, -d]) { const c = mk(sd); if (fits(c)) return put(c, sd); }
+      for (const sd of [d, -d]) {
+        const edge = m.x + sd * wOf(m.id) / 2, beyond = x => sd > 0 ? x > edge : x < edge;
+        const row = [...nodes.values()].filter(o => o.g === m.g);
+        const splits = row.some(o => o.kind === 'person' && beyond(o.x) && partnersOf(o.id).some(pt => { const q = nodes.get(pt.id); return q && q.g === m.g && !beyond(q.x); }));
+        if (splits) continue;
+        const by = ids.length * (CW + CG);
+        row.forEach(o => { if (beyond(o.x)) o.x += sd * by; });
+        rows.set(m.g, (rows.get(m.g) || []).map(([a, b]) => (sd > 0 ? a > edge : b < edge) ? [a + sd * by, b + sd * by] : [a, b]));
+        return put(mk(sd), sd);
+      }
+      put(mk(d), d);
+    };
     for (let qi = 0; qi < queue.length && qi < 20000; qi++) {
       const n = queue[qi], dir = n.x < 0 ? -1 : 1;
-      const pars = fresh(parentsOf(n.id));
+      const pars = fresh(treeParents(n.id));
       // A missing parent whose partner is already drawn goes beside that partner, so the couple stays together.
-      const mate = parentsOf(n.id).find(pp => nodes.has(pp) && pars.some(f => partnersOf(pp).some(x => x.id === f)));
+      const mate = treeParents(n.id).find(pp => nodes.has(pp) && pars.some(f => partnersOf(pp).some(x => x.id === f)));
       if (mate) {
         const m = nodes.get(mate), md = m.x <= n.x ? 1 : -1;
-        let px = m.x; put(pars.map(id => { px += md * (CW + CG); return { id, x: px, y: m.y, g: m.g, kind: 'person', partnerOf: mate }; }), md);
+        besideOrMakeRoom(m, pars, md, { partnerOf: mate });
       } else if (pars.length) put(pars.map((id, i) => ({ id, x: n.x + (i - (pars.length - 1) / 2) * (CW + CG), y: genY(n.g + 1), g: n.g + 1, kind: 'person' })), dir);
       const pts = fresh(partnersOf(n.id).map(x => x.id));
-      if (pts.length) { let px = n.x; put(pts.map(id => { px += dir * (CW + CG); return { id, x: px, y: genY(n.g), g: n.g, kind: 'person', partnerOf: n.id }; }), dir); }
+      // one at a time, so a second partner takes the other side rather than standing past the first
+      pts.forEach(id => besideOrMakeRoom(n, [id], dir, { partnerOf: n.id }));
       const sibsW = fresh(siblingsOf(n.id).map(x => x.id));
       if (sibsW.length) { let sx = n.x; put(sibsW.map(id => { sx += dir * (CW + GAP); return { id, x: sx, y: genY(n.g), g: n.g, kind: 'person' }; }), dir); }
       const kids = fresh(childrenOf(n.id));
@@ -4086,7 +4107,7 @@ window.ROOTS_BUSY = () => panel.classList.contains('on') || !!formDirty || savin
  * is never cached; when it's newer, refresh this page's files once and reload. Never mid-form: a busy page waits
  * for its next check. One reload per version, so a slow CDN can't cause a loop. ---- */
 (function () {
-  const BUILD = 'd0fc498ad3';
+  const BUILD = '89baa7d9dc';
   let last = 0;
   async function check() {
     if (Date.now() - last < 60000) return;
